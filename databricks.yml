@@ -1,0 +1,26 @@
+bundle:
+  name: recon-studio
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for spike data and results
+    default: sandbox
+  schema:
+    description: Schema for spike seed data
+    default: recon_test
+  results_schema:
+    description: Schema for normalized reconciliation results
+    default: recon_results
+  seed_rows:
+    description: Number of source rows to generate
+    default: "10000000"
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://dbc-96494b8f-6b86.cloud.databricks.com

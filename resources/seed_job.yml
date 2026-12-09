@@ -1,0 +1,22 @@
+resources:
+  jobs:
+    recon_seed_orders:
+      name: recon-seed-orders
+      description: "Spike S1: seed orders_source/orders_target with known differences"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: seed_orders
+          environment_key: default
+          spark_python_task:
+            python_file: ../spike/seed_orders.py
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --schema
+              - ${var.schema}
+              - --rows
+              - ${var.seed_rows}
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"

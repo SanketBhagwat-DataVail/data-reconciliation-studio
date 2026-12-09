@@ -1,0 +1,18 @@
+resources:
+  jobs:
+    recon_spike_datacompy:
+      name: recon-spike-datacompy
+      description: "Spike S7: DataComPy SparkSQLCompare on serverless vs seed manifest"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: datacompy_compare
+          environment_key: datacompy
+          spark_python_task:
+            python_file: ../spike/datacompy_spike.py
+            parameters: [--catalog, "${var.catalog}", --schema, "${var.schema}"]
+      environments:
+        - environment_key: datacompy
+          spec:
+            environment_version: "4"
+            dependencies:
+              - datacompy>=1.3,<2

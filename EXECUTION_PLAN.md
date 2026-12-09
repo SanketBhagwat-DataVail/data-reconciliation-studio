@@ -1,0 +1,137 @@
+﻿# Data Reconciliation Studio — Execution Plan
+
+*Turns [PLAN.md](PLAN.md) into buildable steps. Created 2026-12-09.*
+
+Each step ends with something that runs and is checked. We do Phase 0 (spike) first; MVP work starts only after the go/no-go.
+
+## 0. Prerequisites (blocking, before any step)
+
+| # | Item | Current state | Action |
+|---|---|---|---|
+| P1 | Databricks CLI auth | ✅ `target` profile re-authenticated (2026-12-09) | — |
+| P2 | Python 3.11+ | ✅ Python 3.12.10 + uv 0.13 (winget). PyPI is very slow on this network | Use `UV_SYSTEM_CERTS=1`, long timeouts |
+| P3 | Workspace features | ✅ Unity Catalog (metastore, default catalog `sandbox`), Databricks Apps (19 apps deployed), Lakebase autoscaling projects (`databricks postgres`, 12 projects), SQL warehouses incl. `Serverless Starter Warehouse` | Serverless jobs assumed; confirmed in S4 |
+| P4 | SQL Server source | ❌ No SQL Server UC connection exists (only system HTTP/MCP connections) | Provision SQL Server reachable from AWS workspace + create UC connection |
+| P5 | Unity Catalog location | Others create schemas in `sandbox` | Use `sandbox.recon_test` (seed data) and `sandbox.recon_results` (normalized results); confirm CREATE SCHEMA works |
+| P6 | Git repo | ✅ `git init` (branch `main`), no remote yet | Add remote |
+
+## 1. Repository layout
+
+```
+data-reconciliation-studio/
+├─ databricks.yml                 # DAB: jobs, app, schemas, (Lakebase) per target dev/prod
+├─ resources/                     # job + app resource YAML
+├─ src/recon_engine/              # Python package
+│  ├─ models.py                   # ReconConfig (pydantic) = the versioned config contract
+│  ├─ validate.py                 # pre-run validation (access, types, key uniqueness, expr check)
+│  ├─ runners/lakebridge.py       # ReconConfig -> Lakebridge config -> TriggerReconService
+│  ├─ runners/datacompy.py        # ReconConfig -> SparkSQLCompare -> ReportData
+│  ├─ adapters/                   # engine output -> normalized Delta schema
+│  ├─ routing.py                  # engine routing rule
+│  └─ type_map.py                 # SQL Server -> Databricks type/collation rules
+├─ jobs/recon_runner.py           # Job entry point: (config_version_id) -> run -> write results
+├─ app/
+│  ├─ backend/  (FastAPI)         # API, OBO auth, Lakebase access, SQL warehouse queries
+│  └─ frontend/ (React + Vite)
+├─ sql/                           # DDL: Delta results tables, Lakebase schema
+├─ spike/                         # Phase 0 notebooks + seed data generators
+└─ tests/                         # unit (local Spark/pandas) + integration (workspace)
+```
+
+## 2. Phase 0 — Validation spike (2 weeks)
+
+Goal: answer the go/no-go questions in PLAN.md §7 with evidence. All outputs go in `spike/FINDINGS.md`.
+
+| Step | Work | Done when |
+|---|---|---|
+| S1 | **Seed dataset.** Generate ~10M `orders` + `customers` (Spark + Faker). Write to Databricks (`target`) and load to SQL Server (`source`). Inject a known differences manifest: missing rows both sides, value changes, decimal-scale drift, datetime precision, case/trailing-space variants, duplicate keys, nulls. | Manifest table lists every seeded difference with expected counts |
+| S2 | **UC connection to SQL Server** + federation check (`remote_query` preview on). | `SELECT count(*)` from source works from serverless |
+| S3 | **Lakebridge manual baseline:** install, hand-write config, run `all` + aggregates via CLI. | Results compared against manifest; record misses |
+| S4 | **Lakebridge from a Job with generated config:** Python builds the config and calls `TriggerReconService.trigger_recon`; job on serverless. | No manual CLI steps; `recon_id` captured |
+| S5 | **Map Lakebridge output tables:** inspect `lakebridge.reconcile` schemas; draft the adapter mapping. Pin the version. | Mapping doc + a draft adapter that fills the normalized schema |
+| S6 | **Collation cases:** test `lower(trim())` transformations vs routing to DataComPy. | Decision recorded per case |
+| S7 | **DataComPy on serverless:** `SparkSQLCompare` (`cache_intermediates=False`), per-column tolerances, `ignore_case/ignore_spaces`, `build_report_data().to_dict()`. | Matches manifest; `to_dict()` mapped to normalized schema |
+| S8 | **Runtime and cost** at 10M rows for both engines (DBU from `system.billing.usage`). | Numbers in FINDINGS vs agreed budget |
+| S9 | **Lakebridge support position** (Labs project, release cadence, issue response). | Written conclusion |
+| S10 | **Go/no-go review.** | Decision: Lakebridge primary, or DataComPy primary + federation/staging |
+
+## 3. Phase 1 — MVP (6–8 weeks), slices in build order
+
+Each slice runs end to end (config → run → result visible) before the next one starts.
+
+### M1. Foundations (week 1)
+- Repo, DAB with `dev` target, CI (lint, unit tests, `databricks bundle validate`).
+- `ReconConfig` pydantic model: source/target, keys, column map, checks, tolerances, thresholds, masking flags, engine override. **This is the central contract.**
+- Delta DDL: `recon_run_summary`, `recon_check_result`, `recon_mismatch`, `recon_snapshot`.
+- Lakebase schema: `configs`, `config_versions` (immutable JSON), `runs`, `audit_log`.
+- **Done:** bundle deploys; tables exist; config round-trips JSON ↔ model with tests.
+
+### M2. Engine runner job (weeks 1–2)
+- `jobs/recon_runner.py`: load config version → duplicate-key gate → route → run → adapter → write normalized results + snapshot versions → update run status in Lakebase.
+- Checks: row count, schema, aggregates, key-based column compare, tolerances, pass/fail thresholds.
+- Stored mismatch cap on the Lakebridge path; full counts always recorded. Masking at write.
+- **Done:** one CLI-triggered job run per engine on the spike dataset produces correct normalized rows (integration test against the manifest).
+
+### M3. App skeleton + read path (weeks 2–3)
+- FastAPI + React Databricks App, OBO user auth, Lakebase + SQL warehouse resources.
+- Screens: Definitions list (latest status) → Run history → Run results (checks, pass/fail).
+- **Done:** deployed app shows the M2 runs; a user without table access sees nothing for that table.
+
+### M4. Configuration wizard + validation (weeks 3–5)
+- UC browser (catalog/schema/table) as the user; key suggestion (uniqueness profile) and column auto-mapping by name/type.
+- Check selection, tolerances, thresholds; filter/transform expressions validated as single read-only expressions (parse + `EXPLAIN` as the user).
+- Pre-run validation: access, type compatibility (type_map), key uniqueness.
+- Save creates a new immutable config version; audit entry.
+- **Done:** a non-technical user creates a check from scratch and runs it without editing JSON.
+
+### M5. Run now, monitoring, scheduling (weeks 5–6)
+- "Run now" submits job with `config_version_id`; status polling; retries.
+- Schedules as Job schedules per definition; email notification on failure / threshold breach.
+- Grant check at submission (runner identity vs requesting user).
+- **Done:** scheduled run fires, fails a threshold, sends email, run shows in history.
+
+### M6. Investigation + export (weeks 6–7)
+- Mismatch drill-down: filter by column/type, key search, column hotspots; clear "sampled vs complete" labelling per engine.
+- CSV export (masked).
+- **Done:** a user can find the top mismatching column and its rows for a run and download them.
+
+### M7. Hardening (week 8)
+- Audit coverage review, column masks on `recon_mismatch`, error states in UI, `prod` DAB target, runbook.
+- **Done:** security checklist (PLAN.md §6) passes item by item.
+
+## 4. Phase 2 and 3
+
+Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client report, Genie + AI narrative, Teams, trends (Phase 2); sign-off, rule library, ServiceNow/Jira, templates (Phase 3).
+
+## 5. Decisions needed now
+
+1. **Dev workspace:** ✅ `target` profile, https://dbc-96494b8f-6b86.cloud.databricks.com (workspace 7474645607548631, AWS).
+2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB?
+3. **Lakebase availability:** ✅ available (autoscaling projects). We create a new project `recon-studio`.
+4. **Frontend stack:** PLAN.md says FastAPI + React. The Databricks Apps default is AppKit (Node/TS); we keep FastAPI + React unless you prefer AppKit.
+
+## 6. Progress log
+
+**2026-12-09**
+- M1 (partial): repo, `pyproject.toml`, `ReconConfig` contract (`src/recon_engine/models.py`), routing rule (`routing.py`), unit tests, DAB `databricks.yml` (target `dev`) — validates.
+- S1 (Databricks → Databricks part): `spike/seed_orders.py` job deployed (`recon-seed-orders`, serverless). 100k-row run verified by an independent SQL check: each of the 8 seeded difference types appears exactly 100 times, no overlap; `status` differs 0 times case-insensitively, `customer_name` 0 times after rtrim.
+- Tables: `sandbox.recon_test.orders_source`, `orders_target`, `seed_manifest`.
+- SQL Server instance requested from the team (database `recon_test`); S2/S3-source/S6 wait on it.
+- S1 at 10M rows verified (timestamp generator fixed so every truncation is a real difference).
+- **S7 ✅**: DataComPy 1.3.0 on serverless, 16/16 checks match the manifest at 10M rows; per-column `abs_tol` dict, `ignore_case/ignore_spaces`, complete `all_mismatch()` confirmed. Duplicate keys inflate `df1_unique`, which confirms the duplicate gate. Details in `spike/FINDINGS.md`.
+- **S3/S4/S5 ✅ (Databricks → Databricks)**: Lakebridge 0.17.0 runs from a job with a config built in code; aggregates and thresholds are correct. Gaps: trailing spaces never detected, duplicate keys silent, target-only columns are not reported by `schema` and crash the `data` report. Output table shapes are mapped for the adapter. Details in `spike/FINDINGS.md`.
+- **S9 ✅**: Lakebridge has no SLA, ships under a custom Databricks License (liability capped at $1,000) and releases about every 24 days, with config/output changes in the last year. Acceptable if we pin the version, keep the adapter layer with a contract test, treat DataComPy as the exit path, and get a legal review.
+- **S8 ⏳**: run durations recorded (about 1–1.5 min of serverless compute per 10M-row comparison, either engine); DBU numbers wait on billing lag (`spike/s8_cost.sql`).
+- Phase 0 status, Databricks → Databricks: **provisional Go**.
+- **M2 ✅ (Databricks sources)**: `recon-runner` job (`jobs/recon_runner.py`) runs config → our schema diff → Delta versions → row counts → duplicate-key gate → aggregates → route → engine → thresholds → normalized results in `sandbox.recon_results` (`recon_run_summary`, `recon_check_result`, `recon_mismatch`), idempotent per run_id. Both engine adapters (`src/recon_engine/runners/`) produce identical rows for the same difference; masking verified. 3 integration configs (`configs/`) match SQL ground truth (`tests/integration/README.md`); 37 unit tests.
+  - Deviations from plan: run status lives in the Delta `recon_run_summary` until Lakebase arrives in M3; `recon_snapshot` is folded into the summary (source/target Delta version); aggregates run in our own Spark SQL, not Lakebridge, so they work for either engine.
+  - Not yet: external (SQL Server) sources, keyless row-hash checks, per-run grant check (M5).
+  - Security note: Lakebridge's own metadata schema (`sandbox.recon_lakebridge`) stores **raw, unmasked** values. It must be restricted to the runner identity (M7).
+- Local dev: `uv sync` works (slow network), 24 unit tests pass, ruff clean.
+- Note for configs: use `abs_tol` slightly above 0.01 (e.g. 0.011) for `amount`, to avoid float edge cases on the "within tolerance" bucket.
+
+## 7. First execution session (proposed)
+
+1. P1–P2: re-auth the CLI, install Python + uv.
+2. P6 + M1 skeleton: `git init`, repo layout, `databricks.yml`, `ReconConfig` model with tests.
+3. S1: seed data generator for the target side.

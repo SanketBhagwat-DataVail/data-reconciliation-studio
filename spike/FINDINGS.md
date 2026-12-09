@@ -1,0 +1,152 @@
+﻿# Phase 0 spike — Findings
+
+Workspace: dev (`target` profile). Data: `sandbox.recon_test` (see `seed_manifest`).
+
+## S1 — Seed dataset ✅ (2026-12-09)
+
+`spike/seed_orders.py`, job `recon-seed-orders` (serverless, ~45 s for 10M rows).
+
+| Table | Rows |
+|---|---|
+| `orders_source` | 10,010,000 (10,000 duplicate keys) |
+| `orders_target` | 9,995,000 (+ `etl_load_ts` column) |
+
+Eight row-level difference types, 10,000 rows each, plus 5,000 target-only rows and one extra target column. An independent SQL check confirmed every count exactly with no overlap. The first 10M run had 6 timestamps already on whole seconds, which the generator now prevents.
+
+## S7 — DataComPy on serverless ✅ (2026-12-09)
+
+`spike/datacompy_spike.py`, job `recon-spike-datacompy`. Results in `spike_s7_results` and `spike_s7_raw`.
+
+**Environment:** datacompy 1.3.0 on serverless environment v4 (Spark Connect, pyspark 4.0 / DBR 17.3). Installed with a single job dependency, no extra configuration.
+
+**Accuracy: 16 of 16 checks match the manifest.**
+
+| | Strict | Relaxed (`abs_tol={"amount":0.011}`, `ignore_case`, `ignore_spaces`) |
+|---|---|---|
+| amount | 20,000 ✅ | 10,000 ✅ (+0.01 drift tolerated) |
+| status (case only) | 10,000 ✅ | 0 ✅ |
+| customer_name (trailing space) | 10,000 ✅ | 0 ✅ |
+| ship_date (NULL vs value) | 10,000 ✅ | 10,000 ✅ (null-safe) |
+| order_ts (ms truncated) | 10,000 ✅ | 10,000 ✅ |
+| target-only rows | 5,000 ✅ | 5,000 ✅ |
+| rows with any mismatch / `all_mismatch()` rows | 60,000 / 60,000 ✅ | 30,000 / 30,000 ✅ |
+
+**Runtime at 10M rows (serverless):**
+
+| Step | Strict | Relaxed |
+|---|---|---|
+| Compare (construct) | 29 s | 18 s |
+| `build_report_data()` | 61 s | 33 s |
+| `all_mismatch().count()` | 8 s | 8 s |
+| Whole job, incl. environment start-up and pip install | 3 min 23 s for both scenarios | |
+
+DBU cost goes into S8, from `system.billing.usage`.
+
+### Confirmed API (fills the gaps in the docs)
+- Constructor parameters: `spark_session, df1, df2, join_columns, abs_tol, rel_tol, df1_name, df2_name, ignore_spaces, ignore_case, cast_column_names_lower, cache_intermediates, custom_comparators, symmetric_tolerance`.
+- **Per-column tolerance dict works:** `abs_tol={"amount": 0.011}`.
+- `build_report_data().to_dict()` is JSON-serializable and small (6–7 KB). Top-level keys: `row_summary, column_summary, column_comparison, mismatch_stats, df1_unique_rows, df2_unique_rows, df1_shape, df2_shape, df1_name, df2_name, column_count`. Mismatch counts are in `mismatch_stats.stats[].{column, unequal_cnt, max_diff, null_diff}`.
+- **Complete mismatch detail:** `all_mismatch()` returns a Spark DataFrame with every mismatching row (60,000 of 60,000), unsampled. This confirms the plan's reason for using DataComPy for full exception files.
+- Other methods relevant to us: `sample_mismatch`, `columns_with_mismatches`, `count_matching_rows`, `all_rows_overlap`, `subset`, `matches`. It also has `sensitive_columns`, `hide_sensitive_columns` and `reveal_sensitive_columns`, which we should evaluate for masking (PLAN §6).
+
+### Findings that affect the design
+1. **Duplicate keys inflate "missing" counts silently.** `df1_unique` = 20,000, which is 10,000 genuinely missing rows plus 10,000 surplus duplicate rows. The report only sets `has_duplicates: true`. This **confirms the duplicate-key gate** (PLAN §5): the runner must detect and report duplicates before comparing, and must never present `df1_unique` as the "missing in target" count while duplicates exist.
+2. `max_diff` cannot be computed for DATE columns (a warning, defaulting to 0). The adapter should treat `max_diff` as numeric-only.
+3. The schema difference (`etl_load_ts`) was excluded here on purpose. Schema checks are done separately, through Lakebridge `schema` or our own `DESCRIBE` comparison.
+4. `build_report_data()` is the slowest step (about 2× the compare). For the runner, read counts from it once; for full detail, write `all_mismatch()` straight to Delta instead of collecting it.
+
+## S3 + S4 — Lakebridge Reconcile from a job, Databricks → Databricks ✅ with gaps (2026-12-09)
+
+`spike/lakebridge_spike.py`, job `recon-spike-lakebridge`. Lakebridge **0.17.0**, installed as a job dependency on serverless environment v4. Metadata goes to `sandbox.recon_lakebridge`.
+
+**S4 passes:** the config is built in Python (`ReconcileConfig` v2 + `TableRecon`) and run with `TriggerReconService.trigger_recon` / `TriggerReconAggregateService.trigger_recon_aggregates`. No CLI, no `configure-reconcile`, no installed dashboard. Lakebridge created its metadata tables on the first run.
+
+**Accuracy against the manifest (10M rows):**
+
+| Check | Expected | Lakebridge | |
+|---|---|---|---|
+| missing_in_target | 10,000 | 10,000 | ✅ |
+| missing_in_source | 5,000 | 5,000 | ✅ |
+| amount +10.00 / +0.01, status case, ship_date NULL, order_ts ms | 10,000 each | 10,000 each | ✅ |
+| **customer_name trailing space** | 10,000 | **0** | ❌ never detected, even in strict mode |
+| Rows with any mismatch (strict) | 60,000 | 50,000 | ❌ (the trailing-space bucket) |
+| Threshold ±0.011 on amount: +0.01 passes, +10 breaches | 10,000 `threshold_mismatch` | 10,000 | ✅ |
+| **Duplicate keys in source** (10,000) | reported | **not visible anywhere** | ❌ silent |
+| **Target-only column `etl_load_ts`, `schema` report** | reported | **not listed**; `schema_comparison: true` | ❌ |
+| Aggregates: SUM(amount) by region / MAX(amount) by region / COUNT(order_id) / MIN(order_ts) | 5 / 3 / 1 / 0 mismatching groups (SQL ground truth) | 5 / 3 / 1 / 0 | ✅ |
+
+**Runtime (10M rows, serverless, wall-clock per call):** `schema` 14 s, `all` about 60 s, aggregates (4 rules) 68 s. Lakebridge's own `main.start_ts`/`end_ts` show only 25–30 s for `all`; the rest is set-up and metadata writes. End to end, that is **comparable to DataComPy** (60–100 s).
+
+### Findings that affect the design
+1. **A different column set breaks the data report.** When the target has a column the source lacks, `all`/`data` raises `ColumnMismatchException` ("source and target should have same columns for capturing the mismatch data") instead of reporting it. Migrated targets often carry audit columns. → The wizard must compute the common column set and pass `drop_columns` / `select_columns`; our own schema check reports the extra columns.
+2. **The schema report ignores target-only columns.** It only lists source columns and their matches. → We run our own column-set diff (both directions) before routing, and do not rely on Lakebridge `schema` alone.
+3. **Trailing-space differences are invisible.** Strict mode never flagged `"Customer 1"` vs `"Customer 1 "`; this looks like default trimming in Lakebridge's hashing. It is SQL Server-like behaviour, but it is neither documented as such nor configurable. → It goes in the routing rule: when space fidelity matters, use DataComPy (`ignore_spaces=False`).
+4. **Duplicate keys are silent.** `missing_in_target` stays correct (unlike DataComPy), but nothing reports the duplicates. Record counts include them (10,010,000). → This again confirms the duplicate gate as a runner step that runs before either engine.
+5. **Threshold semantics:** rows that breach a column threshold move from `mismatch` to `threshold_mismatch`; rows within the threshold pass. `absolute_mismatch` therefore excludes threshold columns. → The adapter must add both to get the failing rows.
+6. **`details` row shape differs by `recon_type`.** `threshold_mismatch` rows store `{col_source, col_databricks, col_match, <key>_source}` in `record_key`/`source_row`, with `target_row` NULL. `mismatch` rows use `source_row`/`target_row`. → The adapter needs a mapping per `recon_type`.
+7. **Sampling:** with `value=50,000`, all 50,000 mismatches were stored. The cap was not exceeded here, so the cap is not yet demonstrated at 10M rows.
+8. **Check table:** `sandbox.recon_test.spike_s3_results` (23 checks; the failed ones are the gaps above, by design).
+9. **Operational:** Lakebridge leaves short-lived views (`*_df_threshold_vw`) in the metadata schema, and one non-fatal error while deleting volume files was logged. Our first harness crashed by reading one of those views; that was our bug and is now fixed. The serverless task retried itself after the failure, so **every run was written twice**. → The runner must be idempotent per run ID and set `max_retries` explicitly.
+
+### S5 — Output tables (input for the adapter)
+Created in the metadata schema: `main`, `metrics`, `details`, `schema_details`, `recon_run_context`, `aggregate_rules`, `aggregate_metrics`, `aggregate_details`. The full schemas are in `spike_s3_raw.output_schemas`. Key shape:
+- `main(recon_table_id bigint, recon_id string, source_table struct, target_table struct, report_type, operation_name, start_ts, end_ts)`
+- `metrics.recon_metrics = {source_record_count, target_record_count, row_comparison{missing_in_source, missing_in_target}, column_comparison{absolute_mismatch, threshold_mismatch, mismatch_columns (comma string)}, schema_comparison bool}`; `run_metrics{status, run_by_user, exception_message}`
+- `details(recon_type, record_key variant, source_row variant, target_row variant, mismatch_columns array<string>)`
+- `aggregate_metrics.recon_metrics{missing_in_source, missing_in_target, mismatch}`, joined to `aggregate_rules.rule_info map{agg_type, agg_column, group_by_columns}`
+
+### Engine comparison so far
+
+| | Lakebridge 0.17 | DataComPy 1.3 |
+|---|---|---|
+| Speed at 10M rows (wall-clock) | ~60 s | ~60–100 s |
+| Case-insensitive compare | ❌ | ✅ |
+| Trailing spaces | always ignored (not configurable) | configurable |
+| Duplicate keys | silent | inflate unique-row counts, `has_duplicates` flag |
+| Extra target column | data report crashes | ignored in compare, listed in `column_summary` |
+| Full mismatch detail | sampled (≤50k Databricks source) | complete (`all_mismatch()`) |
+| Aggregates | ✅ built in | ❌ (we would write SQL) |
+| External sources | ✅ (UC connection) | needs federation/staging |
+
+Both engines are viable. The routing rule in PLAN.md holds, with two changes: the space-fidelity rule above, and a common column set that we always compute ourselves.
+
+## S8 — Runtime and cost ⏳ partial (2026-12-09)
+
+**DBU cost: pending.** `system.billing.usage` currently ends at 07:20 UTC, and the spike ran 09:56–10:42 UTC. Re-run `spike/s8_cost.sql` once billing catches up (normally within a few hours).
+
+**Run durations (serverless, from the Jobs API):**
+
+| Job run | Contents | Total | Setup | Execution |
+|---|---|---|---|---|
+| seed (10M) | generate + write 2 tables + manifest | 40 s | 3 s | 37 s |
+| datacompy `704716114836144` | 2 full comparisons + report + `all_mismatch` count | 201 s | 3 s | 197 s |
+| lakebridge `831883186233199` | schema + 2 × `all` + aggregates + output reads | 268 s | 3 s | 263 s |
+| lakebridge `150002604613441` (failed, auto-retried) | as above, twice | 491 s | 5 s | 483 s |
+
+Serverless start-up is negligible (3–5 s). Per 10M-row comparison, both engines take about **1–1.5 minutes of serverless compute**. At that scale, cost is unlikely to be a deciding factor between the engines; we confirm with DBUs.
+
+## S9 — Lakebridge support position ✅ (2026-12-09)
+
+Sources: Lakebridge README "Project Support", the LICENSE file, the GitHub API (releases and issues), and databricks.com/learn/labs. Read on 2026-12-09.
+
+- **No support, no SLA.** The README says: *"not formally supported by Databricks with Service Level Agreements (SLAs)"*, *"provided AS-IS"*, *"Please do not submit a support ticket"*. Issues go to GitHub and are *"reviewed as time permits"*. The same disclaimer applies to all Databricks Labs projects. No page mentions professional-services or account-team support.
+- **License: custom "Databricks License", not OSI.** Use is limited to *"within or connecting to the Databricks Services"* (fine for us). It is AS-IS, **liability is capped at $1,000**, and Databricks may terminate it on notice. → Client contracts need a legal check before we ship Lakebridge as a dependency.
+- **Active development:** 16 releases in 12 months (v0.11.2 → v0.17.0), about **every 24 days**, roughly 20 days since June 2026. The last push was 2026-12-08.
+- **Change risk on our integration surface:** v0.13.0 moved to config v2 (v1 is auto-migrated); v0.12.2 changed the metrics output tables (with an upgrade script); v0.12.1 changed intermediate storage. No release says "breaking", yet in one year both our config surface and our output surface changed.
+- **Issue responsiveness:** 110 reconcile issues (22 open). Recent closures took 1–24 days. Some open items date from 2024, and several have no reply.
+
+**Conclusion: acceptable for client delivery, under these conditions.**
+1. **Pin** the version (`databricks-labs-lakebridge==0.17.0`) and upgrade on purpose. Each upgrade runs the spike jobs as regression tests: they already check outputs against the seed manifest.
+2. The **adapter layer is mandatory**. UI and results never read Lakebridge tables directly, and an output-schema contract test fails the build on drift.
+3. **DataComPy stays a full second engine**, not just a fallback. It is the documented exit path if Lakebridge changes or stalls. (Its Apache-2.0 license still needs confirming.)
+4. **We own first-line support** for our runner; client documentation states that Lakebridge is a Databricks Labs project.
+5. **Legal review** of the Databricks License before the first client engagement.
+
+## Go/no-go status (Databricks → Databricks scope)
+**Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. Still open: SQL Server source (S2, S3 source side, S6) and the DBU numbers (S8).
+
+## Pending
+- S2, S3 (SQL Server side), S6: SQL Server source pending from the team (database `recon_test`).
+- S8: DBU numbers once billing catches up.
+- S8: DBU cost for both engines.
+- S9: Lakebridge support position.

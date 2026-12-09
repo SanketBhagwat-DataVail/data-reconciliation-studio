@@ -1,0 +1,183 @@
+"""recon-runner job: one ReconConfig version -> normalized results.
+
+Steps: load config -> plan columns (our schema check) -> snapshot versions -> row counts
+-> duplicate-key gate -> aggregates -> route -> engine compare -> threshold evaluation
+-> write results (idempotent per run_id).
+
+A FAILED status is a data finding: the job still succeeds. ERROR (an exception) fails
+the job, after the error is recorded in the run summary.
+
+Parameters:
+  --config-path        JSON ReconConfig (workspace file or UC volume path)
+  --config-version-id  id from the config store (defaults to path@hash until Lakebase, M3)
+  --run-id             defaults to the job run id ({{job.run_id}}), so task retries overwrite
+  --results-catalog / --results-schema / --lakebridge-schema
+  --src-path           folder containing recon_engine (bundle files/src)
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import sys
+import traceback
+
+
+def parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("--config-path", required=True)
+    p.add_argument("--config-version-id", default="")
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--results-catalog", default="sandbox")
+    p.add_argument("--results-schema", default="recon_results")
+    p.add_argument("--lakebridge-schema", default="recon_lakebridge")
+    p.add_argument("--src-path", required=True)
+    return p.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    sys.path.insert(0, args.src_path)
+
+    from pyspark.sql import SparkSession
+
+    from recon_engine import checks as ck
+    from recon_engine import spark_ops as ops
+    from recon_engine.models import Engine, ReconConfig
+    from recon_engine.plan import plan_columns
+    from recon_engine.results import ResultStore, RunSummary, now
+    from recon_engine.routing import route
+
+    spark = SparkSession.builder.getOrCreate()
+    store = ResultStore(spark, args.results_catalog, args.results_schema)
+    store.ensure()
+
+    with open(args.config_path, encoding="utf-8-sig") as f:  # tolerate a BOM
+        config = ReconConfig.from_json(f.read())
+    config_json = config.to_json()
+    config_hash = hashlib.sha256(config_json.encode()).hexdigest()
+    decision = route(config)
+
+    summary = RunSummary(
+        run_id=args.run_id,
+        config_name=config.name,
+        config_version_id=args.config_version_id or f"{args.config_path}@{config_hash[:12]}",
+        config_hash=config_hash,
+        config_json=config_json,
+        engine=decision.engine.value,
+        routing_reasons=decision.reasons,
+        warnings=list(decision.warnings),
+        source_table=config.source.full_name,
+        target_table=config.target.full_name,
+        started_at=now(),
+    )
+    store.write_summary(summary)
+    results: list[ck.CheckResult] = []
+    mismatch_frames = []
+    try:
+        if config.source.system != "databricks":
+            raise NotImplementedError("external sources arrive with the SQL Server spike (S2)")
+
+        src_types = ops.column_types(spark, config.source.full_name)
+        tgt_types = ops.column_types(spark, config.target.full_name)
+        plan = plan_columns(config, src_types, tgt_types)
+        results.append(ck.schema_check(plan))
+
+        summary.source_version = ops.delta_version(spark, config.source.full_name)
+        summary.target_version = ops.delta_version(spark, config.target.full_name)
+
+        src = ops.load(spark, config.source.full_name, plan.source_select, config.source_filter)
+        tgt = ops.load(spark, config.target.full_name, plan.target_select, config.target_filter)
+        summary.source_rows, summary.target_rows = src.count(), tgt.count()
+        th = config.thresholds
+        if config.checks.row_count:
+            results.append(
+                ck.row_count_check(
+                    summary.source_rows, summary.target_rows, th.max_row_count_diff_pct
+                )
+            )
+
+        gate_ok = True
+        if plan.key_columns:
+            cap = config.mismatch_sample_cap
+            for side, df in (("source", src), ("target", tgt)):
+                k, surplus, sample = ops.duplicate_keys(df, plan.key_columns, side, cap)
+                results.append(ck.duplicate_check(side, k, surplus))
+                if k:
+                    gate_ok = False
+                    mismatch_frames.append(sample)
+
+        if config.checks.aggregates:
+            tol = {t.column.lower(): t for t in config.tolerances}
+            results.extend(ops.aggregate_checks(src, tgt, config.checks.aggregates, tol))
+
+        if config.checks.row_hash:
+            results.append(
+                ck.skipped("row_hash", "keyless row-hash checks are not in the MVP runner yet")
+            )
+
+        if config.checks.column_compare:
+            if not gate_ok:
+                results.append(
+                    ck.skipped("column_compare", "duplicate join keys: comparison would miscount")
+                )
+                summary.engine = None
+            else:
+                if decision.engine == Engine.DATACOMPY:
+                    from recon_engine.runners import datacompy_runner
+
+                    er = datacompy_runner.run(spark, src, tgt, config, plan, tgt_types)
+                else:
+                    from recon_engine.runners import lakebridge_runner
+
+                    er = lakebridge_runner.run(
+                        spark, config, plan, tgt_types, args.results_catalog, args.lakebridge_schema
+                    )
+                summary.engine_ref = er.engine_ref
+                summary.detail_complete = er.detail_complete
+                summary.warnings.extend(er.warnings)
+                results.append(
+                    ck.missing_check(
+                        "target", er.missing_in_target, summary.source_rows, th.max_missing_pct
+                    )
+                )
+                results.append(
+                    ck.missing_check(
+                        "source", er.missing_in_source, summary.target_rows, th.max_missing_pct
+                    )
+                )
+                common = summary.source_rows - er.missing_in_target
+                results.extend(
+                    ck.mismatch_checks(
+                        er.rows_mismatched,
+                        common,
+                        er.per_column,
+                        th.max_mismatch_pct,
+                        er.per_column_from_sample,
+                    )
+                )
+                mismatch_frames.extend([er.value_detail, *er.missing_detail])
+
+        store.write_checks(args.run_id, results)
+        store.write_mismatches(
+            args.run_id, mismatch_frames, is_sampled=not bool(summary.detail_complete)
+        )
+        summary.status = ck.overall_status(results)
+    except Exception as e:  # noqa: BLE001 - record, then fail the job
+        summary.status = "ERROR"
+        summary.error_message = f"{type(e).__name__}: {e}\n{traceback.format_exc()[-3000:]}"
+        summary.ended_at = now()
+        store.write_summary(summary)
+        raise
+    summary.ended_at = now()
+    store.write_summary(summary)
+    print(
+        f"run {args.run_id}: {summary.status} engine={summary.engine} "
+        f"checks={len(results)} failed={sum(c.passed is False for c in results)}"
+    )
+    for c in results:
+        print("CHECK", c.name, c.passed, c.observed, c.limit, c.unit)
+
+
+if __name__ == "__main__":
+    main()

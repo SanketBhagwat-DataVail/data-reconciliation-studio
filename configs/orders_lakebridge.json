@@ -1,0 +1,14 @@
+{
+  "name": "orders_lakebridge",
+  "description": "Duplicate bucket filtered out; Lakebridge with an amount threshold and a masked column",
+  "source": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_source"},
+  "target": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_target"},
+  "join_keys": ["order_id"],
+  "exclude_columns": ["etl_load_ts"],
+  "source_filter": "order_id % 1000 <> 8",
+  "target_filter": "order_id % 1000 <> 8",
+  "tolerances": [{"column": "amount", "abs_tol": 0.011}],
+  "masked_columns": ["customer_name"],
+  "engine": "lakebridge",
+  "mismatch_sample_cap": 50000
+}

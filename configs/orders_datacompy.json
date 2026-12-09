@@ -1,0 +1,15 @@
+{
+  "name": "orders_datacompy",
+  "description": "Duplicate bucket filtered out; case/space-insensitive, so routed to DataComPy, full detail",
+  "source": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_source"},
+  "target": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_target"},
+  "join_keys": ["order_id"],
+  "exclude_columns": ["etl_load_ts"],
+  "source_filter": "order_id % 1000 <> 8",
+  "target_filter": "order_id % 1000 <> 8",
+  "tolerances": [{"column": "amount", "abs_tol": 0.011}],
+  "options": {"ignore_case": true, "ignore_spaces": true},
+  "masked_columns": ["customer_name"],
+  "full_detail": true,
+  "thresholds": {"max_row_count_diff_pct": 1.0}
+}

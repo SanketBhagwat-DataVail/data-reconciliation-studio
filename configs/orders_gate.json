@@ -1,0 +1,12 @@
+{
+  "name": "orders_gate",
+  "description": "Full seeded tables: the duplicate-key gate must stop the column comparison",
+  "source": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_source"},
+  "target": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_target"},
+  "join_keys": ["order_id"],
+  "checks": {"aggregates": [
+    {"function": "sum", "columns": ["amount"], "group_by": ["region"]},
+    {"function": "count", "columns": ["order_id"]}
+  ]},
+  "tolerances": [{"column": "amount", "abs_tol": 0.011}]
+}
