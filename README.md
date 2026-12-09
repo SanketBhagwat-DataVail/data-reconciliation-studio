@@ -1,5 +1,7 @@
 # Data Reconciliation Studio
 
+[![CI](https://github.com/SanketBhagwat-DataVail/data-reconciliation-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/SanketBhagwat-DataVail/data-reconciliation-studio/actions/workflows/ci.yml)
+
 Data Reconciliation Studio is an accelerator for validating data during migrations, and on an ongoing basis, on Databricks.
 
 It does not include a new comparison engine. It wraps two existing ones, **Databricks Labs Lakebridge Reconcile** and **DataComPy**, behind a single config contract. You describe a reconciliation once and the runner chooses the engine. The results land in one normalized set of Delta tables, whichever engine ran. A Databricks App will sit on top of this so analysts can configure, run, investigate and report without touching notebooks or JSON. The app is not built yet.
