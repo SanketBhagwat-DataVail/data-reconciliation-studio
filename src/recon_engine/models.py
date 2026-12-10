@@ -24,6 +24,13 @@ _FORBIDDEN_SQL = re.compile(
     r"exec|execute|call|copy|optimize|vacuum)\b",
     re.IGNORECASE,
 )
+# Expressions run as the runner's identity, so they must not reach beyond the row:
+# no subqueries, no other data sources, no secrets, no network or model calls.
+_FORBIDDEN_FUNCS = re.compile(
+    r"\b(select|read_files|secret|try_secret|http_request|remote_query|"
+    r"java_method|reflect|ai_[a-z_]+)\b",
+    re.IGNORECASE,
+)
 
 Identifier = Annotated[str, Field(min_length=1, max_length=255)]
 
@@ -66,6 +73,10 @@ def check_expression(expr: str) -> str:
         raise ValueError("expression is empty")
     if _FORBIDDEN_SQL.search(expr):
         raise ValueError(f"expression must be a single read-only expression: {expr!r}")
+    if m := _FORBIDDEN_FUNCS.search(expr):
+        raise ValueError(
+            f"expression may only use the row's own columns, not {m.group(0)!r}: {expr!r}"
+        )
     return expr
 
 

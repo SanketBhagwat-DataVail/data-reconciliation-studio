@@ -4,9 +4,9 @@
 
 Data Reconciliation Studio is an accelerator for validating data during migrations, and on an ongoing basis, on Databricks.
 
-It does not include a new comparison engine. It wraps two existing ones, **Databricks Labs Lakebridge Reconcile** and **DataComPy**, behind a single config contract. You describe a reconciliation once and the runner chooses the engine. The results land in one normalized set of Delta tables, whichever engine ran. A Databricks App sits on top of this so analysts can configure, run, investigate and report without touching notebooks or JSON. Today the app is read-only: it lists reconciliations, their run history and each run's checks.
+It does not include a new comparison engine. It wraps two existing ones, **Databricks Labs Lakebridge Reconcile** and **DataComPy**, behind a single config contract. You describe a reconciliation once and the runner chooses the engine. The results land in one normalized set of Delta tables, whichever engine ran. A Databricks App sits on top of this so analysts can configure, run, investigate and report without touching notebooks or JSON. Today the app lists reconciliations, their run history and each run's checks, and has a wizard to create or edit a reconciliation. Running from the app comes next.
 
-**Status:** Phase 0 (the validation spike) has a provisional **Go** for Databricks → Databricks. Milestone M2 (the engine runner job) works for Databricks sources. M3 (the app skeleton and read path) is deployed. SQL Server sources, the config wizard and running checks from the app are not built yet. See [EXECUTION_PLAN.md](EXECUTION_PLAN.md#6-progress-log) for progress.
+**Status:** Phase 0 (the validation spike) has a provisional **Go** for Databricks → Databricks. Milestone M2 (the engine runner job) works for Databricks sources. M3 (the app skeleton and read path) and M4 (the configuration wizard) are deployed. SQL Server sources and running checks from the app are not built yet. See [EXECUTION_PLAN.md](EXECUTION_PLAN.md#6-progress-log) for progress.
 
 ## How it works
 
@@ -40,7 +40,7 @@ DataComPy covers the two main Lakebridge gaps: it supports case- and space-insen
 
 ## The app
 
-The `recon-studio` Databricks App ([app/](app/)) shows three screens: reconciliations with their latest result, a reconciliation's run history, and one run's checks.
+The `recon-studio` Databricks App ([app/](app/)) shows reconciliations with their latest result, a reconciliation's run history and versions, and one run's checks. A four-step wizard (tables, columns and keys, checks, review) creates a reconciliation or saves a new version of one, validating everything as the user first: table access, column types, every filter and transform (planned with `EXPLAIN`), and optionally key uniqueness on the data.
 
 - **Identity.** Every read of results runs as the signed-in user (Databricks Apps user authorization, scope `sql`), so Unity Catalog grants apply. A reconciliation, and its runs, appear only if the user can `SELECT` both compared tables. The app tests this with a zero-row query as the user and caches the answer for 60 seconds.
 - **App state** lives in Lakebase (project `recon-studio`, schema `recon`): definitions, immutable config versions and an audit log. The app's service principal creates and owns the schema on startup.

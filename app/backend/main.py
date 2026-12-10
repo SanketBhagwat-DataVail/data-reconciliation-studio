@@ -19,12 +19,24 @@ from databricks.sdk import WorkspaceClient
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
+from . import checks_sql as sqlc
 from .access import AccessCache, probe_sql, readable_tables
 from .runs import VersionIndex, attach, runs_query, tables_to_check
 from .settings import APP_ROOT, Settings, load
 from .store import Store, TokenSource, make_pool
 from .warehouse import SqlError, Warehouse
+from .wizard import (
+    Issue,
+    has_errors,
+    key_candidates,
+    match_columns,
+    parse_config,
+    plan_issues,
+    routing_issues,
+    unmatched_source,
+)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("recon_app")
@@ -156,6 +168,7 @@ def definition_out(d: dict) -> dict:
         "created_by": d["created_by"],
         "created_at": d["created_at"].isoformat(),
         "version": d["version"],
+        "version_created_at": d["version_created_at"].isoformat(),
         "config_version_id": d["config_version_id"],
         "source_table": ".".join(c["source"][k] for k in ("catalog", "schema", "table")),
         "source_system": c["source"].get("system", "databricks"),
@@ -193,6 +206,7 @@ def get_definition(definition_id: str, ctx: User) -> dict:
     _, runs = load_runs(ctx, defs)
     return {
         "definition": {**definition_out(defs[0]), "config": defs[0]["config"]},
+        "versions": ctx.s.store.versions_of(definition_id),
         "runs": runs,
         "warnings": warnings,
     }
@@ -255,6 +269,158 @@ def get_run(run_id: str, ctx: User) -> dict:
         "stored_mismatches": mismatches,
         "warnings": warnings,
     }
+
+
+# ---------- configuration wizard (M4) ----------
+
+
+@app.get("/api/uc/catalogs")
+def uc_catalogs(ctx: User) -> dict:
+    return {"items": sqlc.list_catalogs(ctx.wh)}
+
+
+@app.get("/api/uc/schemas")
+def uc_schemas(catalog: str, ctx: User) -> dict:
+    return {"items": _bad_ident(lambda: sqlc.list_schemas(ctx.wh, catalog))}
+
+
+@app.get("/api/uc/tables")
+def uc_tables(catalog: str, schema: str, ctx: User) -> dict:
+    return {"items": _bad_ident(lambda: sqlc.list_tables(ctx.wh, catalog, schema))}
+
+
+def _bad_ident(fn):
+    try:
+        return fn()
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+def _describe(ctx: UserCtx, full_name: str) -> dict[str, str]:
+    try:
+        return sqlc.describe(ctx.wh, full_name)
+    except sqlc.TableUnreadable as e:
+        raise HTTPException(404, f"{full_name} doesn't exist or you can't read it") from e
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+class SuggestIn(BaseModel):
+    source_table: str
+    target_table: str
+    target_filter: str | None = None
+    profile: bool = True
+
+
+@app.post("/api/wizard/suggest")
+def wizard_suggest(body: SuggestIn, ctx: User) -> dict:
+    """Columns of both tables, matched by name, with key candidates and their uniqueness."""
+    source = _describe(ctx, body.source_table)
+    target = _describe(ctx, body.target_table)
+    rows = match_columns(source, target)
+    candidates = key_candidates(rows)
+    profile = None
+    if body.profile and candidates:
+        from recon_engine.models import check_expression
+
+        where = check_expression(body.target_filter) if body.target_filter else None
+        profile = sqlc.profile_keys(ctx.wh, body.target_table, candidates, where)
+    return {
+        "source_columns": [{"name": k, "type": v} for k, v in source.items()],
+        "target_columns": [{"name": k, "type": v} for k, v in target.items()],
+        "mapping": rows,
+        "unmatched_source": unmatched_source(source, rows),
+        "key_candidates": candidates,
+        "key_profile": profile,
+    }
+
+
+class ConfigIn(BaseModel):
+    config: dict
+    deep: bool = False  # also scan the data (key uniqueness)
+
+
+def validate_config(
+    ctx: UserCtx, data: dict, deep: bool, definition_id: str | None
+) -> tuple[dict, object | None]:
+    """All checks for one config, as the user. Returns (report, ReconConfig or None)."""
+    config, issues = parse_config(data)
+    routing = None
+    if config is not None:
+        existing = ctx.s.store.definition_id_by_name(config.name)
+        if definition_id is None and existing:
+            issues.append(
+                Issue("error", f"A reconciliation named {config.name} already exists.", "name")
+            )
+        if definition_id is not None and existing != definition_id:
+            issues.append(
+                Issue("error", "The name of an existing reconciliation can't change.", "name")
+            )
+
+        types: dict[str, dict[str, str]] = {}
+        for side, ref in (("source", config.source), ("target", config.target)):
+            if ref.system.value != "databricks":
+                issues.append(
+                    Issue(
+                        "error",
+                        f"{ref.system.value} sources can't be set up in the"
+                        " app yet; only Databricks tables.",
+                        side,
+                    )
+                )
+                continue
+            try:
+                types[side] = sqlc.describe(ctx.wh, ref.full_name)
+            except sqlc.TableUnreadable:
+                issues.append(
+                    Issue("error", f"{ref.full_name} doesn't exist or you can't read it.", side)
+                )
+        if len(types) == 2:
+            plan, more = plan_issues(config, types["source"], types["target"])
+            issues += more
+            if plan is not None and not has_errors(issues):
+                issues += sqlc.expression_issues(ctx.wh, config)
+            if deep and plan is not None and not has_errors(issues):
+                issues += sqlc.key_issues(ctx.wh, config, plan.source_names)
+        routing, more = routing_issues(config)
+        issues += more
+
+    report = {
+        "valid": not has_errors(issues),
+        "issues": [i.to_dict() for i in issues],
+        "routing": routing,
+        "config": json.loads(config.to_json()) if config is not None else None,
+    }
+    return report, config
+
+
+@app.post("/api/wizard/validate")
+def wizard_validate(body: ConfigIn, ctx: User, definition_id: str | None = None) -> dict:
+    report, _ = validate_config(ctx, body.config, body.deep, definition_id)
+    return report
+
+
+def _save(ctx: UserCtx, body: ConfigIn, definition_id: str | None) -> dict:
+    report, config = validate_config(ctx, body.config, body.deep, definition_id)
+    if not report["valid"]:
+        return JSONResponse({"detail": "The configuration has errors.", **report}, status_code=422)
+    def_id, version, created = ctx.s.store.save_config(
+        config.to_json(), config.content_hash(), ctx.user
+    )
+    return {"definition_id": def_id, "version": version, "created": created, **report}
+
+
+@app.post("/api/definitions", status_code=201)
+def create_definition(body: ConfigIn, ctx: User):
+    return _save(ctx, body, None)
+
+
+@app.post("/api/definitions/{definition_id}/versions")
+def create_version(definition_id: str, body: ConfigIn, ctx: User):
+    # Editing needs the same visibility as reading: both tables of the current version.
+    if not any(d["definition_id"] == definition_id for d in visible(ctx, [])):
+        raise HTTPException(404, "definition not found")
+    return _save(ctx, body, definition_id)
 
 
 @app.get("/api/health")

@@ -1,4 +1,4 @@
-import { api, type CheckRow, type RunRow } from "./api";
+import { api, type CheckRow, type RunRow, type VersionRow } from "./api";
 import {
   Empty,
   ErrorState,
@@ -19,12 +19,17 @@ export function DefinitionsPage() {
   const [load, retry] = useLoad(api.definitions, []);
   return (
     <>
-      <header className="page-head">
-        <h1>Reconciliations</h1>
-        <p className="sub">
-          Checks that compare a source table with a target table. Only checks on tables you can
-          read are listed.
-        </p>
+      <header className="page-head split">
+        <div>
+          <h1>Reconciliations</h1>
+          <p className="sub">
+            Checks that compare a source table with a target table. Only checks on tables you can
+            read are listed.
+          </p>
+        </div>
+        <a className="btn primary" href="#/new">
+          New reconciliation
+        </a>
       </header>
       {load.state === "loading" && <Loading />}
       {load.state === "error" && <ErrorState message={load.message} retry={retry} />}
@@ -33,7 +38,8 @@ export function DefinitionsPage() {
           <Warnings items={load.data.warnings} />
           {load.data.definitions.length === 0 ? (
             <Empty title="No reconciliations to show">
-              Either none exist yet, or you don't have read access to the tables they compare.
+              Either none exist yet, or you don't have read access to the tables they compare.{" "}
+              <Link to="/new">Create one</Link>.
             </Empty>
           ) : (
             <table className="grid">
@@ -93,7 +99,7 @@ function failedText(r: RunRow) {
 
 // ---------- Definition + run history ----------
 
-export function DefinitionPage({ id }: { id: string }) {
+export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?: number }) {
   const [load, retry] = useLoad(() => api.definition(id), [id]);
   if (load.state === "loading") return <Loading />;
   if (load.state === "error")
@@ -105,16 +111,28 @@ export function DefinitionPage({ id }: { id: string }) {
     ) : (
       <ErrorState message={load.message} retry={retry} />
     );
-  const { definition: d, runs, warnings } = load.data;
+  const { definition: d, versions, runs, warnings } = load.data;
   return (
     <>
       <nav className="crumbs">
         <Link to="/">Reconciliations</Link> / {d.name}
       </nav>
-      <header className="page-head">
-        <h1>{d.name}</h1>
-        {d.description && <p className="sub">{d.description}</p>}
+      <header className="page-head split">
+        <div>
+          <h1>{d.name}</h1>
+          {d.description && <p className="sub">{d.description}</p>}
+        </div>
+        <a className="btn" href={`#/definitions/${d.definition_id}/edit`}>
+          Edit configuration
+        </a>
       </header>
+      {savedVersion !== undefined && (
+        <p className="notice" role="status">
+          {savedVersion > 0
+            ? `Saved as version ${savedVersion}.`
+            : "No changes: the configuration is the same as the current version."}
+        </p>
+      )}
       <Warnings items={warnings} />
       <dl className="facts">
         <div>
@@ -136,12 +154,13 @@ export function DefinitionPage({ id }: { id: string }) {
         <div>
           <dt>Config version</dt>
           <dd>
-            v{d.version} · {when(d.created_at)}
+            v{d.version} · {when(d.version_created_at)}
           </dd>
         </div>
       </dl>
 
       <h2>Run history</h2>
+      <p className="sub">Running from the app comes in the next release.</p>
       {runs.length === 0 ? (
         <Empty title="No runs yet" />
       ) : (
@@ -178,6 +197,33 @@ export function DefinitionPage({ id }: { id: string }) {
           </tbody>
         </table>
       )}
+      <Versions versions={versions} />
+    </>
+  );
+}
+
+function Versions({ versions }: { versions: VersionRow[] }) {
+  return (
+    <>
+      <h2>Versions</h2>
+      <table className="grid narrow">
+        <thead>
+          <tr>
+            <th>Version</th>
+            <th>Saved</th>
+            <th>By</th>
+          </tr>
+        </thead>
+        <tbody>
+          {versions.map((v) => (
+            <tr key={v.config_version_id}>
+              <td>v{v.version}</td>
+              <td>{when(v.created_at)}</td>
+              <td>{v.created_by}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </>
   );
 }

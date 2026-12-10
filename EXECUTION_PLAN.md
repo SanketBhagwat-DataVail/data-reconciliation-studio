@@ -139,6 +139,13 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
   - Fix found while linking: the runner hashes the canonical config (`ReconConfig.content_hash()`), not the file bytes. The app now uses the same function. The first seed (wrong hashes) stays as v1 of each definition; v2 is current.
   - Access verified on the live app with a temporary service principal that had `SELECT` on `sandbox.recon_results` (it could read all 5 run summaries directly): no table access → empty list, run and definition 404; `SELECT` on the target only → still empty; on both tables → all 3 definitions and the run (200). The principal, its grants and its app permission were removed afterwards.
   - Results tables (`sandbox.recon_results`) need `SELECT` for app users; today only workspace users who already have it can see runs.
+- **M4 ✅ (saving; running from the app is M5)**: configuration wizard in the app (`#/new`, and "Edit configuration" on a reconciliation).
+  - Steps: tables (catalog → schema → table, listed as the user) → columns and keys (matched by name or similar name, type check, tolerance, mask, optional transforms; key candidates with uniqueness: top 3 counted exactly, others estimated) → checks (row count, schema, row-by-row with case/space options, totals by group, filters, fail thresholds, advanced engine and sample size) → review and save.
+  - Validation as the user (`/api/wizard/validate`): config model errors per field, table access, column plan, type compatibility (incompatible kinds are errors unless transformed), every filter and transform planned with `EXPLAIN` against its table, engine routing, and on request exact key duplicates/NULLs on both sides with the filters.
+  - Expressions can no longer reach beyond the row: `select`, `read_files`, `secret`, `http_request`, `remote_query`, `ai_*` and reflection functions are rejected (they would run as the runner's identity).
+  - Save creates the next immutable version (no-op if unchanged), with an audit event; names are unique and can't change. Definition page lists versions.
+  - Verified on the live app: API flow (valid, invalid expression, subquery, taken name, duplicate key, save, unchanged re-save, edit → v2, rename refused) and the UI in a browser (create `orders_ui_demo` through all four steps; edit and re-save gives "no changes", so the form round-trips the config exactly).
+  - Demo definitions left in Lakebase: `orders_wizard_demo` (v1, v2) and `orders_ui_demo` (v1). Definitions can't be archived from the app yet.
 
 ## 7. First execution session (proposed)
 

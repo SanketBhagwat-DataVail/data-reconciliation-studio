@@ -224,6 +224,22 @@ class Store:
                 """
             ).fetchall()
 
+    def definition_id_by_name(self, name: str) -> str | None:
+        with self.pool.connection() as conn:
+            row = conn.execute(
+                "SELECT definition_id::text FROM recon.definition WHERE name = %s", (name,)
+            ).fetchone()
+        return row["definition_id"] if row else None
+
+    def versions_of(self, definition_id: str) -> list[dict]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT config_version_id::text, version, config_hash, created_by, created_at"
+                " FROM recon.config_version WHERE definition_id = %s ORDER BY version DESC",
+                (definition_id,),
+            ).fetchall()
+        return [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
+
     def versions(self) -> list[dict]:
         """Every config version, for linking runs to definitions."""
         with self.pool.connection() as conn:

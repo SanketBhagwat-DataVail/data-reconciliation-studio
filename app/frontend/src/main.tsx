@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import { DefinitionPage, DefinitionsPage, RunPage } from "./pages";
 import "./styles.css";
+import { WizardPage } from "./wizard";
 
 function useHashPath(): string {
   const read = () => window.location.hash.replace(/^#/, "") || "/";
@@ -18,9 +19,20 @@ function useHashPath(): string {
   return path;
 }
 
-function Route({ path }: { path: string }) {
-  let m = path.match(/^\/definitions\/([^/]+)$/);
-  if (m) return <DefinitionPage id={decodeURIComponent(m[1])} />;
+function Route({ path: full }: { path: string }) {
+  const [path, query = ""] = full.split("?");
+  const params = new URLSearchParams(query);
+  if (path === "/new") return <WizardPage />;
+  let m = path.match(/^\/definitions\/([^/]+)\/edit$/);
+  if (m) return <WizardPage key={m[1]} definitionId={decodeURIComponent(m[1])} />;
+  m = path.match(/^\/definitions\/([^/]+)$/);
+  if (m)
+    return (
+      <DefinitionPage
+        id={decodeURIComponent(m[1])}
+        savedVersion={params.has("saved") ? Number(params.get("saved")) : undefined}
+      />
+    );
   m = path.match(/^\/runs\/([^/]+)$/);
   if (m) return <RunPage runId={decodeURIComponent(m[1])} />;
   return <DefinitionsPage />;
