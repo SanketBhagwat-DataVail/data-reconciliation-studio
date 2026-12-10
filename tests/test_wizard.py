@@ -1,0 +1,156 @@
+"""Configuration wizard logic (no warehouse): matching, types, keys, config checks."""
+
+import pytest
+
+from backend.wizard import (
+    compatible,
+    has_errors,
+    key_candidates,
+    match_columns,
+    parse_config,
+    plan_issues,
+    routing_issues,
+    type_family,
+    unmatched_source,
+)
+from recon_engine.models import check_expression
+
+SOURCE = {
+    "OrderID": "bigint",
+    "CustomerName": "string",
+    "amount": "decimal(12,2)",
+    "status": "string",
+    "legacy_flag": "boolean",
+}
+TARGET = {
+    "order_id": "bigint",
+    "customer_name": "string",
+    "amount": "double",
+    "status": "int",
+    "etl_load_ts": "timestamp",
+}
+
+
+def base(**over):
+    cfg = {
+        "name": "orders",
+        "source": {"catalog": "c", "schema": "s", "table": "src"},
+        "target": {"catalog": "c", "schema": "s", "table": "tgt"},
+        "join_keys": ["order_id"],
+        "column_mapping": [
+            {"source": "OrderID", "target": "order_id"},
+            {"source": "CustomerName", "target": "customer_name"},
+        ],
+        "exclude_columns": ["status"],
+    }
+    cfg.update(over)
+    return cfg
+
+
+@pytest.mark.parametrize(
+    "a,b,ok",
+    [
+        ("int", "bigint", True),
+        ("decimal(12,2)", "double", True),
+        ("date", "timestamp", True),
+        ("string", "varchar(20)", True),
+        ("string", "int", False),
+        ("array<int>", "array<int>", True),
+        ("array<int>", "array<string>", False),
+    ],
+)
+def test_compatible(a, b, ok):
+    assert compatible(a, b) is ok
+
+
+def test_type_family():
+    assert type_family("DECIMAL(38,0)") == "decimal"
+    assert type_family("timestamp_ntz") == "timestamp"
+    assert type_family("struct<a:int>") == "complex"
+
+
+def test_match_columns_by_name_and_similar_name():
+    rows = {r["target"]: r for r in match_columns(SOURCE, TARGET)}
+    assert rows["order_id"]["source"] == "OrderID" and rows["order_id"]["match"] == "similar"
+    assert rows["customer_name"]["match"] == "similar"
+    assert rows["amount"]["match"] == "name" and rows["amount"]["compatible"]
+    assert rows["status"]["compatible"] is False
+    assert rows["etl_load_ts"]["source"] is None
+    assert unmatched_source(SOURCE, list(rows.values())) == ["legacy_flag"]
+
+
+def test_match_columns_never_reuses_a_source_column():
+    rows = match_columns({"a_b": "int"}, {"ab": "int", "a_b": "int"})
+    assert [r["source"] for r in rows] == [None, "a_b"]
+
+
+def test_key_candidates_prefer_id_like_integer_columns():
+    rows = match_columns(SOURCE, TARGET)
+    cands = key_candidates(rows)
+    assert cands[0] == "order_id"
+    assert "amount" not in cands  # double on the target: floats are never keys
+    assert "status" not in cands  # incompatible types
+
+
+def test_parse_config_reports_field_errors():
+    cfg, issues = parse_config(base(name="bad name", join_keys=[]))
+    assert cfg is None
+    fields = {i.field for i in issues}
+    assert "name" in fields
+    assert has_errors(issues)
+
+
+def test_plan_issues_ok_with_info_for_unshared_and_retyped_columns():
+    cfg, issues = parse_config(base())
+    assert cfg and not issues
+    plan, issues = plan_issues(cfg, SOURCE, TARGET)
+    assert plan is not None and not has_errors(issues)
+    text = " ".join(i.message for i in issues)
+    assert "legacy_flag" in text and "etl_load_ts" in text
+    assert any(i.severity == "info" and i.field == "amount" for i in issues)
+
+
+def test_plan_issues_incompatible_type_is_an_error():
+    cfg, _ = parse_config(base(exclude_columns=[]))
+    _, issues = plan_issues(cfg, SOURCE, TARGET)
+    assert any(i.severity == "error" and i.field == "status" for i in issues)
+
+
+def test_plan_issues_tolerance_on_text_column_is_an_error():
+    cfg, _ = parse_config(base(tolerances=[{"column": "customer_name", "abs_tol": 1}]))
+    _, issues = plan_issues(cfg, SOURCE, TARGET)
+    assert any(i.severity == "error" and "numeric" in i.message for i in issues)
+
+
+def test_plan_issues_unknown_key_is_an_error():
+    cfg, _ = parse_config(base(join_keys=["nope"]))
+    plan, issues = plan_issues(cfg, SOURCE, TARGET)
+    assert plan is None and has_errors(issues)
+
+
+def test_routing_reported():
+    cfg, _ = parse_config(base(options={"ignore_case": True}))
+    routing, issues = routing_issues(cfg)
+    assert routing["engine"] == "datacompy" and not has_errors(issues)
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "id IN (SELECT id FROM other.s.t)",
+        "secret('scope', 'key') IS NOT NULL",
+        "read_files('/Volumes/x') IS NULL",
+        "ai_query('m', status) = 'x'",
+        "http_request('GET', 'http://x') IS NULL",
+    ],
+)
+def test_expressions_cannot_reach_outside_the_row(expr):
+    with pytest.raises(ValueError):
+        check_expression(expr)
+
+
+@pytest.mark.parametrize(
+    "expr", ["order_id % 1000 <> 8", "trim(BOTH ' ' FROM status)", "upper(region) = 'EU'"]
+)
+def test_row_expressions_allowed(expr):
+    assert check_expression(expr) == expr

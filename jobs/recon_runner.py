@@ -18,7 +18,6 @@ Parameters:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import sys
 import traceback
 
@@ -55,7 +54,7 @@ def main() -> None:
     with open(args.config_path, encoding="utf-8-sig") as f:  # tolerate a BOM
         config = ReconConfig.from_json(f.read())
     config_json = config.to_json()
-    config_hash = hashlib.sha256(config_json.encode()).hexdigest()
+    config_hash = config.content_hash()
     decision = route(config)
 
     summary = RunSummary(

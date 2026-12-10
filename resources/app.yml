@@ -1,0 +1,19 @@
+resources:
+  apps:
+    recon_studio:
+      name: recon-studio
+      description: Data Reconciliation Studio - reconciliation definitions, runs and results
+      source_code_path: ../app
+      # Data is read as the signed-in user (Unity Catalog applies their grants).
+      user_api_scopes:
+        - sql
+      resources:
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+        - name: postgres
+          postgres:
+            branch: projects/${var.lakebase_project}/branches/production
+            database: projects/${var.lakebase_project}/branches/production/databases/databricks-postgres
+            permission: CAN_CONNECT_AND_CREATE
