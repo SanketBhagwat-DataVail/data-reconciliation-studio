@@ -1,0 +1,13 @@
+command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse
+  - name: RECON_RUNNER_JOB_ID
+    valueFrom: runner-job
+  - name: RESULTS_CATALOG
+    value: sandbox
+  - name: RESULTS_SCHEMA
+    value: recon_results
+  # Used only if the platform does not inject LAKEBASE_ENDPOINT for the postgres resource.
+  - name: RECON_LAKEBASE_ENDPOINT
+    value: projects/recon-studio/branches/production/endpoints/primary

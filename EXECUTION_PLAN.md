@@ -107,8 +107,8 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 
 1. **Dev workspace:** ✅ `target` profile, https://dbc-96494b8f-6b86.cloud.databricks.com (workspace 7474645607548631, AWS).
 2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB?
-3. **Lakebase availability:** ✅ available (autoscaling projects). We create a new project `recon-studio`.
-4. **Frontend stack:** PLAN.md says FastAPI + React. The Databricks Apps default is AppKit (Node/TS); we keep FastAPI + React unless you prefer AppKit.
+3. **Lakebase availability:** ✅ project `recon-studio` created (production branch, 0.5–1 CU, scales to zero after 5 minutes).
+4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
 
 ## 6. Progress log
 
@@ -125,10 +125,36 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Phase 0 status, Databricks → Databricks: **provisional Go**.
 - **M2 ✅ (Databricks sources)**: `recon-runner` job (`jobs/recon_runner.py`) runs config → our schema diff → Delta versions → row counts → duplicate-key gate → aggregates → route → engine → thresholds → normalized results in `sandbox.recon_results` (`recon_run_summary`, `recon_check_result`, `recon_mismatch`), idempotent per run_id. Both engine adapters (`src/recon_engine/runners/`) produce identical rows for the same difference; masking verified. 3 integration configs (`configs/`) match SQL ground truth (`tests/integration/README.md`); 37 unit tests.
   - Deviations from plan: run status lives in the Delta `recon_run_summary` until Lakebase arrives in M3; `recon_snapshot` is folded into the summary (source/target Delta version); aggregates run in our own Spark SQL, not Lakebridge, so they work for either engine.
-  - Not yet: external (SQL Server) sources, keyless row-hash checks, per-run grant check (M5).
+  - Not yet: external (SQL Server) sources, keyless row-hash checks. (Per-run grant check: done in M5.)
   - Security note: Lakebridge's own metadata schema (`sandbox.recon_lakebridge`) stores **raw, unmasked** values. It must be restricted to the runner identity (M7).
-- Local dev: `uv sync` works (slow network), 24 unit tests pass, ruff clean.
+- Local dev: `uv sync` works (slow network), unit tests pass, ruff clean.
 - Note for configs: use `abs_tol` slightly above 0.01 (e.g. 0.011) for `amount`, to avoid float edge cases on the "within tolerance" bucket.
+
+**2026-12-10**
+- **M3 ✅**: app `recon-studio` deployed from the bundle (`resources/app.yml`, `app/`). https://recon-studio-7474645607548631.aws.databricksapps.com
+  - FastAPI backend reads results with the user's token (user authorization, scope `sql`) through the Statement Execution API; React screens: reconciliations → run history → run results (checks, stored differences, routing, config).
+  - Lakebase schema `recon` (owned by the app's service principal): `definition`, `config_version` (append-only, enforced by trigger), `audit_event` (append-only). Example configs are imported on startup; a changed file becomes a new version.
+  - Access: a definition and its runs are shown only if the user can `SELECT` both tables (zero-row probe as the user, cached 60 s; fails closed). A run on an unreadable table returns 404, the same as a missing run.
+  - Verified against the deployed app: the 3 definitions list with their M2 runs; run 605982543182670 shows the same checks and counts as `tests/integration/README.md`.
+  - Fix found while linking: the runner hashes the canonical config (`ReconConfig.content_hash()`), not the file bytes. The app now uses the same function. The first seed (wrong hashes) stays as v1 of each definition; v2 is current.
+  - Access verified on the live app with a temporary service principal that had `SELECT` on `sandbox.recon_results` (it could read all 5 run summaries directly): no table access → empty list, run and definition 404; `SELECT` on the target only → still empty; on both tables → all 3 definitions and the run (200). The principal, its grants and its app permission were removed afterwards.
+  - Results tables (`sandbox.recon_results`) need `SELECT` for app users; today only workspace users who already have it can see runs.
+- **M4 ✅ (saving; running from the app is M5)**: configuration wizard in the app (`#/new`, and "Edit configuration" on a reconciliation).
+  - Steps: tables (catalog → schema → table, listed as the user) → columns and keys (matched by name or similar name, type check, tolerance, mask, optional transforms; key candidates with uniqueness: top 3 counted exactly, others estimated) → checks (row count, schema, row-by-row with case/space options, totals by group, filters, fail thresholds, advanced engine and sample size) → review and save.
+  - Validation as the user (`/api/wizard/validate`): config model errors per field, table access, column plan, type compatibility (incompatible kinds are errors unless transformed), every filter and transform planned with `EXPLAIN` against its table, engine routing, and on request exact key duplicates/NULLs on both sides with the filters.
+  - Expressions can no longer reach beyond the row: `select`, `read_files`, `secret`, `http_request`, `remote_query`, `ai_*` and reflection functions are rejected (they would run as the runner's identity).
+  - Save creates the next immutable version (no-op if unchanged), with an audit event; names are unique and can't change. Definition page lists versions.
+  - Verified on the live app: API flow (valid, invalid expression, subquery, taken name, duplicate key, save, unchanged re-save, edit → v2, rename refused) and the UI in a browser (create `orders_ui_demo` through all four steps; edit and re-save gives "no changes", so the form round-trips the config exactly).
+  - Demo definitions left in Lakebase: `orders_wizard_demo` (v1, v2) and `orders_ui_demo` (v1). Definitions can't be archived from the app yet.
+- **M5 ✅**: Run now, live run status, cancel, schedules with failure email.
+  - Run now (`POST /api/definitions/{id}/runs`): re-validates the version as the user (the grant check: both tables readable, config still valid), then the app's service principal starts `recon-runner` (app resource `job`, `CAN_MANAGE_RUN`) with the config inline. A request key per click makes double submits start one run. "Run again" on a failed run reruns that run's version. Audit: `run.submit`, `run.cancel`.
+  - Monitoring: the app lists the runner job's recent and active runs (as the app, cached 5 s) and merges them with the results rows: Queued / Starting / Running / Cancelled, runs that died before writing results, who started each run (user or schedule). Pages poll every 5 s while a run is active.
+  - Schedules: one job per definition, owned by the app, whose Run Job task starts `recon-runner` with the latest version and `fail_on_breach=true`; the job emails on failure. Stored in Lakebase `recon.schedule`; a new version moves the schedule to it. Presets (hourly, daily, weekdays, weekly) or Quartz cron, any time zone, pause/resume/remove.
+  - Runner: `--config-b64` (inline config) and `--fail-on-breach` (fail the job after writing results when a check fails). A run only links to a config version by id if its config hash matches that version.
+  - Found in the live test: (1) the Jobs API rejects job parameters over 10,000 characters in total (not documented), so the config travels compact and zlib-compressed (608 characters for `orders_ui_demo`; a 60-column config with transforms stays under 5,000); (2) the Jobs API accepts out-of-range cron fields (minute 99) and the job never fires, so the app checks ranges; (3) DAB drops `max_retries: 0`, and serverless then retried a failed threshold run automatically (a second full comparison); fixed with `disable_auto_optimization: true`.
+  - Verified on the live app: Run now → Starting → Running → Failed (10 of 12 checks, same as the data); same request key returns the same run; cancel (Cancelled, and 409 on a finished run, 404 on an unknown one); schedule fired at 13:48 UTC, the runner failed on the thresholds, the schedule job failed (which sends the failure email), and the run shows in history as started by the schedule. After the retry fix, a scheduled run makes exactly one attempt. UI checked in a browser (Run now, live status, cancel, schedule form and panel, list page schedule column).
+  - Not verified here: receipt of the failure email (sent by Databricks Jobs to the address on the schedule).
+  - `orders_ui_demo` keeps a paused daily schedule as a demo (job `[recon-studio] schedule: orders_ui_demo`).
 
 ## 7. First execution session (proposed)
 

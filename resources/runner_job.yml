@@ -4,22 +4,41 @@ resources:
       name: recon-runner
       description: "Runs one ReconConfig version and writes normalized results"
       max_concurrent_runs: 10
+      # Runs submitted by the app (Run now, schedules) pass the config inline as
+      # config_b64 and leave config_path empty; CLI runs pass a config file.
       parameters:
         - name: config_path
           default: ${workspace.file_path}/configs/orders_datacompy.json
+        - name: config_b64
+          default: ""
         - name: config_version_id
           default: ""
+        - name: definition_id
+          default: ""
+        - name: requested_by
+          default: ""
+        - name: fail_on_breach
+          default: "false"
+      queue:
+        enabled: true
       tasks:
         - task_key: run_recon
           environment_key: engines
-          max_retries: 0  # retries are explicit; the runner is idempotent per run_id anyway
+          # No automatic retries: a failed threshold is a result, not a fault, and the app
+          # has "Run again". max_retries: 0 alone is dropped by the bundle (zero value), and
+          # serverless then retries failed tasks by itself; this switches that off.
+          disable_auto_optimization: true
           spark_python_task:
             python_file: ../jobs/recon_runner.py
             parameters:
               - --config-path
               - "{{job.parameters.config_path}}"
+              - --config-b64
+              - "{{job.parameters.config_b64}}"
               - --config-version-id
               - "{{job.parameters.config_version_id}}"
+              - --fail-on-breach
+              - "{{job.parameters.fail_on_breach}}"
               - --run-id
               - "{{job.run_id}}"
               - --results-catalog

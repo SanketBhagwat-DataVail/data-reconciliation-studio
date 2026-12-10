@@ -4,12 +4,15 @@ Steps: load config -> plan columns (our schema check) -> snapshot versions -> ro
 -> duplicate-key gate -> aggregates -> route -> engine compare -> threshold evaluation
 -> write results (idempotent per run_id).
 
-A FAILED status is a data finding: the job still succeeds. ERROR (an exception) fails
-the job, after the error is recorded in the run summary.
+A FAILED status is a data finding: the job still succeeds, unless --fail-on-breach is
+true (scheduled runs), so that the job's failure notification reports it. ERROR (an
+exception) always fails the job, after the error is recorded in the run summary.
 
 Parameters:
-  --config-path        JSON ReconConfig (workspace file or UC volume path)
-  --config-version-id  id from the config store (defaults to path@hash until Lakebase, M3)
+  --config-path        JSON ReconConfig (workspace file or UC volume path), or
+  --config-b64         the config itself: base64url of zlib-compressed JSON (app runs)
+  --config-version-id  id from the app's config store (defaults to path@hash)
+  --fail-on-breach     "true": fail the job when a check fails (after writing results)
   --run-id             defaults to the job run id ({{job.run_id}}), so task retries overwrite
   --results-catalog / --results-schema / --lakebridge-schema
   --src-path           folder containing recon_engine (bundle files/src)
@@ -18,21 +21,39 @@ Parameters:
 from __future__ import annotations
 
 import argparse
-import hashlib
+import base64
 import sys
 import traceback
+import zlib
 
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--config-path", required=True)
+    p.add_argument("--config-path", default="")
+    p.add_argument("--config-b64", default="")
     p.add_argument("--config-version-id", default="")
+    p.add_argument("--fail-on-breach", default="false")
     p.add_argument("--run-id", required=True)
     p.add_argument("--results-catalog", default="sandbox")
     p.add_argument("--results-schema", default="recon_results")
     p.add_argument("--lakebridge-schema", default="recon_lakebridge")
     p.add_argument("--src-path", required=True)
-    return p.parse_args()
+    args = p.parse_args()
+    if not (args.config_path or args.config_b64):
+        p.error("one of --config-path or --config-b64 is required")
+    return args
+
+
+class ThresholdBreached(Exception):
+    """A check failed and the caller asked for the job to fail (scheduled runs)."""
+
+
+def read_config_text(args) -> str:
+    if args.config_b64:  # compact JSON, zlib-compressed (backend/runner_jobs.encode_config)
+        packed = base64.urlsafe_b64decode(args.config_b64.encode())
+        return zlib.decompress(packed).decode("utf-8")
+    with open(args.config_path, encoding="utf-8-sig") as f:  # tolerate a BOM
+        return f.read()
 
 
 def main() -> None:
@@ -52,16 +73,16 @@ def main() -> None:
     store = ResultStore(spark, args.results_catalog, args.results_schema)
     store.ensure()
 
-    with open(args.config_path, encoding="utf-8-sig") as f:  # tolerate a BOM
-        config = ReconConfig.from_json(f.read())
+    config = ReconConfig.from_json(read_config_text(args))
     config_json = config.to_json()
-    config_hash = hashlib.sha256(config_json.encode()).hexdigest()
+    config_hash = config.content_hash()
     decision = route(config)
 
     summary = RunSummary(
         run_id=args.run_id,
         config_name=config.name,
-        config_version_id=args.config_version_id or f"{args.config_path}@{config_hash[:12]}",
+        config_version_id=args.config_version_id
+        or f"{args.config_path or 'inline'}@{config_hash[:12]}",
         config_hash=config_hash,
         config_json=config_json,
         engine=decision.engine.value,
@@ -177,6 +198,9 @@ def main() -> None:
     )
     for c in results:
         print("CHECK", c.name, c.passed, c.observed, c.limit, c.unit)
+    if summary.status == "FAILED" and args.fail_on_breach.lower() == "true":
+        failed = [c.name for c in results if c.passed is False]
+        raise ThresholdBreached(f"run {args.run_id} failed checks: {', '.join(failed)}")
 
 
 if __name__ == "__main__":

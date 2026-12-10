@@ -4,9 +4,9 @@
 
 Data Reconciliation Studio is an accelerator for validating data during migrations, and on an ongoing basis, on Databricks.
 
-It does not include a new comparison engine. It wraps two existing ones, **Databricks Labs Lakebridge Reconcile** and **DataComPy**, behind a single config contract. You describe a reconciliation once and the runner chooses the engine. The results land in one normalized set of Delta tables, whichever engine ran. A Databricks App will sit on top of this so analysts can configure, run, investigate and report without touching notebooks or JSON. The app is not built yet.
+It does not include a new comparison engine. It wraps two existing ones, **Databricks Labs Lakebridge Reconcile** and **DataComPy**, behind a single config contract. You describe a reconciliation once and the runner chooses the engine. The results land in one normalized set of Delta tables, whichever engine ran. A Databricks App sits on top of this so analysts can configure, run, investigate and report without touching notebooks or JSON. Today the app lists reconciliations, their run history and each run's checks, has a wizard to create or edit a reconciliation, and runs them on demand or on a schedule.
 
-**Status:** Phase 0 (the validation spike) has a provisional **Go** for Databricks → Databricks. Milestone M2 (the engine runner job) works for Databricks sources. SQL Server sources and the app are not built yet. See [EXECUTION_PLAN.md](EXECUTION_PLAN.md#6-progress-log) for progress.
+**Status:** Phase 0 (the validation spike) has a provisional **Go** for Databricks → Databricks. Milestone M2 (the engine runner job) works for Databricks sources. M3 (the app skeleton and read path), M4 (the configuration wizard) and M5 (run now, monitoring, schedules) are deployed. SQL Server sources and the mismatch drill-down are not built yet. See [EXECUTION_PLAN.md](EXECUTION_PLAN.md#6-progress-log) for progress.
 
 ## How it works
 
@@ -38,14 +38,38 @@ With `engine: "auto"` (the default):
 
 DataComPy covers the two main Lakebridge gaps: it supports case- and space-insensitive comparison, and it returns complete mismatch output where Lakebridge returns samples. Lakebridge is still needed for keyless row-hash checks and for external sources. Details are in [PLAN.md](PLAN.md#2-verified-baseline-docs-checked-december-2026) and [spike/FINDINGS.md](spike/FINDINGS.md).
 
+## The app
+
+The `recon-studio` Databricks App ([app/](app/)) shows reconciliations with their latest result, a reconciliation's run history and versions, and one run's checks. A four-step wizard (tables, columns and keys, checks, review) creates a reconciliation or saves a new version of one, validating everything as the user first: table access, column types, every filter and transform (planned with `EXPLAIN`), and optionally key uniqueness on the data.
+
+**Run now** starts the runner job for the latest version (or, from a run, "Run again" with that run's version). The run history shows queued and running runs live, who or what started each one, and lets you cancel an active run. A **schedule** (one per reconciliation: hourly, daily, weekdays, weekly or a Quartz cron, in any time zone) runs the latest version and emails chosen addresses when a run fails a check or stops with an error.
+
+- **Identity.** Every read of results runs as the signed-in user (Databricks Apps user authorization, scope `sql`), so Unity Catalog grants apply. A reconciliation, and its runs, appear only if the user can `SELECT` both compared tables. The app tests this with a zero-row query as the user and caches the answer for 60 seconds.
+- **Running.** Every run is a run of the `recon-runner` job, under that job's own identity. The app's service principal can start and cancel its runs (`CAN_MANAGE_RUN`, an app resource). Before starting a run or saving a schedule, the app checks again, as the user, that they can read both tables and that the config is still valid against them. Nobody can use the runner's access to compare tables they can't read themselves.
+- **Schedules** are one small job per reconciliation (`[recon-studio] schedule: <name>`), owned by the app's service principal and shared read-only with whoever set it. Its only task is a Run Job task that starts `recon-runner` with the reconciliation's latest config, with `fail_on_breach=true` so that a failed check fails the job and its failure email goes out. Saving a new version moves the schedule to it. Change schedules in the app; edits made in Jobs are overwritten.
+- **Config transport.** The app passes the config to the job inline, compacted and zlib-compressed (`config_b64`). The Jobs API rejects job parameters over 10,000 characters in total, which leaves room for configs of roughly 30 kB of JSON; larger ones are refused with a message.
+- **App state** lives in Lakebase (project `recon-studio`, schema `recon`): definitions, immutable config versions, schedules and an audit log (including run submissions, cancellations and schedule changes). The app's service principal creates and owns the schema on startup.
+- **Linking runs.** A run belongs to a config version through `config_version_id` or, for runs started from a file, through `config_hash` (the SHA-256 of the canonical config JSON, `ReconConfig.content_hash()`).
+- The configs in [configs/](configs/) are imported as examples on startup. A changed file becomes a new version.
+
+Build and deploy:
+
+```bash
+python scripts/build_app.py          # frontend -> app/static, engine + example configs -> app/
+databricks bundle deploy --profile target
+databricks bundle run recon_studio --profile target
+```
+
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | [src/recon_engine/](src/recon_engine/) | Python package: `models.py` (the `ReconConfig` contract), `plan.py`, `checks.py`, `routing.py`, `results.py` (Delta results store), `spark_ops.py`, `lakebridge_spec.py`, `runners/` (engine adapters) |
 | [jobs/recon_runner.py](jobs/recon_runner.py) | Entry point for the `recon-runner` job |
+| [app/](app/) | Databricks App: FastAPI backend (`app/backend/`) and React frontend (`app/frontend/`) |
+| [scripts/build_app.py](scripts/build_app.py) | Builds the app bundle (frontend, engine package, example configs) before deploy |
 | [configs/](configs/) | Example `ReconConfig` files, used as integration test cases |
-| [resources/](resources/) | Bundle job definitions: runner, seed data and spike jobs |
+| [resources/](resources/) | Bundle resources: runner, seed data and spike jobs, and the app |
 | [databricks.yml](databricks.yml) | Databricks Asset Bundle, target `dev` |
 | [spike/](spike/) | Phase 0 spike scripts, a 10M-row seed data generator, cost SQL and [FINDINGS.md](spike/FINDINGS.md) |
 | [tests/](tests/) | Unit tests (local), plus the [integration test procedure](tests/integration/README.md) (workspace) |
@@ -99,4 +123,7 @@ Engine versions are pinned in the runner job environment: `datacompy>=1.3,<2` an
 
 - Lakebridge does not detect trailing-space differences, and it ignores duplicate join keys without any warning. The duplicate-key gate and DataComPy routing exist because of these gaps.
 - Lakebridge stores **raw, unmasked values** in its own metadata schema (`sandbox.recon_lakebridge`). Restrict that schema to the runner identity.
-- Not built yet: SQL Server sources, keyless row-hash checks in the runner, a per-run grant check, the Lakebase config store, and the app (milestones M3–M7).
+- The runner job has automatic retries off (`disable_auto_optimization: true`): serverless otherwise retries a failed task, and a failed threshold would rerun the whole comparison. Use "Run again" for a transient error.
+- A schedule is checked against the user's grants when it is saved, not at each scheduled run. If that user later loses access, the schedule keeps running until someone changes or removes it.
+- Schedule jobs belong to the app's service principal. Deleting the app leaves them behind; remove them in Jobs.
+- Not built yet: SQL Server sources, keyless row-hash checks in the runner, mismatch drill-down and export (M6), and hardening (M7).

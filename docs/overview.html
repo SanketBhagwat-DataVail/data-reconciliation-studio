@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Reconciliation Studio — Overview</title>
+<meta name="claude:search" content="A one-page technical overview of Data Reconciliation Studio, a Databricks accelerator for validating migrated data. It explains the use cases, how users create, run and schedule reconciliations in the app, the step-by-step run pipeline, the config format, engine routing between Lakebridge and DataComPy, the results tables, target architecture and project status. Plain, monochrome document style with tables and a numbered flow.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #fafaf8;
+    --surface: #ffffff;
+    --ink: #1a1a1a;
+    --muted: #5f5f5a;
+    --rule: #dcdcd6;
+    --accent: #c2410c;      /* single functional accent: flow / emphasis */
+    --ok: #15803d;
+    --wait: #a16207;
+    --code-bg: #f1f1ec;
+    --s1: 4px; --s2: 8px; --s3: 16px; --s4: 24px; --s5: 40px; --s6: 64px;
+    --sans: "IBM Plex Sans", "Helvetica Neue", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme=light]) {
+      --bg: #15171a; --surface: #1c1f23; --ink: #e6e6e3; --muted: #9a9a94;
+      --rule: #30343a; --accent: #f08a4b; --ok: #4ade80; --wait: #facc15; --code-bg: #23272c;
+    }
+  }
+  :root[data-theme=dark] {
+    --bg: #15171a; --surface: #1c1f23; --ink: #e6e6e3; --muted: #9a9a94;
+    --rule: #30343a; --accent: #f08a4b; --ok: #4ade80; --wait: #facc15; --code-bg: #23272c;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 400 16px/1.6 var(--sans);
+  }
+  main { max-width: 880px; margin: 0 auto; padding: var(--s5) var(--s3) var(--s6); }
+  @media (min-width: 720px) { main { padding: var(--s6) var(--s5); } }
+
+  header { border-bottom: 2px solid var(--ink); padding-bottom: var(--s4); margin-bottom: var(--s5); }
+  .eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  h1 { font-size: 32px; line-height: 1.15; letter-spacing: -.02em; font-weight: 600; margin: var(--s2) 0 var(--s3); }
+  @media (min-width: 720px) { h1 { font-size: 44px; } }
+  .lede { font-size: 18px; color: var(--ink); margin: 0; max-width: 62ch; }
+
+  section { margin-top: var(--s5); }
+  h2 {
+    display: flex; gap: var(--s3); align-items: baseline;
+    font-size: 22px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 var(--s3);
+    padding-top: var(--s3); border-top: 1px solid var(--rule);
+  }
+  h2 .n { font: 500 13px var(--mono); color: var(--accent); }
+  h3 { font-size: 16px; font-weight: 600; margin: var(--s4) 0 var(--s2); }
+  p, li { max-width: 70ch; }
+  ul { padding-left: 1.2em; margin: var(--s2) 0; }
+  li { margin: var(--s1) 0; }
+  strong { font-weight: 600; }
+  code { font: 14px var(--mono); background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
+
+  /* Problem / answer pair */
+  .pair { display: grid; gap: var(--s3); grid-template-columns: 1fr; }
+  @media (min-width: 720px) { .pair { grid-template-columns: 1fr 1fr; } }
+  .box { background: var(--surface); border: 1px solid var(--rule); border-radius: 4px; padding: var(--s3) var(--s4); }
+  .box h3 { margin-top: 0; }
+  .box ul { padding-left: 1.1em; }
+
+  /* Pipeline */
+  ol.flow { list-style: none; padding: 0; margin: var(--s4) 0 0; counter-reset: step; }
+  ol.flow li {
+    counter-increment: step; position: relative; max-width: none;
+    padding: 0 0 var(--s4) 48px; margin: 0;
+  }
+  ol.flow li::before {
+    content: counter(step, decimal-leading-zero);
+    position: absolute; left: 0; top: 0; width: 32px; height: 32px;
+    display: grid; place-items: center; font: 500 12px var(--mono);
+    border: 1.5px solid var(--ink); border-radius: 50%; background: var(--bg);
+  }
+  ol.flow li::after {
+    content: ""; position: absolute; left: 16px; top: 34px; bottom: 2px; width: 1.5px; background: var(--rule);
+  }
+  ol.flow li:last-child::after { display: none; }
+  ol.flow li.gate::before { border-color: var(--accent); color: var(--accent); }
+  .flow b { display: block; font-weight: 600; line-height: 32px; }
+  .flow span { color: var(--muted); display: block; max-width: 64ch; }
+  .tag { font: 500 11px var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--accent); margin-left: var(--s2); }
+
+  /* Tables */
+  .scroll { overflow-x: auto; margin: var(--s3) 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+  th { font: 500 12px var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); border-bottom: 1.5px solid var(--ink); }
+  td:first-child { font-weight: 500; }
+  .y { color: var(--ok); } .n0 { color: var(--accent); }
+
+  pre {
+    font: 13.5px/1.55 var(--mono); background: var(--code-bg); border-radius: 4px;
+    padding: var(--s3); overflow-x: auto; margin: var(--s3) 0;
+  }
+  .arch { color: var(--ink); }
+  .note { color: var(--muted); font-size: 14px; }
+
+  .status { display: grid; gap: var(--s2); grid-template-columns: 1fr; margin-top: var(--s3); }
+  @media (min-width: 720px) { .status { grid-template-columns: 1fr 1fr; } }
+  .status div { border-left: 3px solid var(--rule); padding: var(--s2) var(--s3); background: var(--surface); }
+  .status .done { border-color: var(--ok); }
+  .status .next { border-color: var(--wait); }
+  .status h3 { margin: 0 0 var(--s1); font-size: 14px; font-family: var(--mono); text-transform: uppercase; letter-spacing: .05em; }
+
+  footer { margin-top: var(--s6); padding-top: var(--s3); border-top: 1px solid var(--rule); font-size: 13px; color: var(--muted); }
+
+  @media print {
+    :root { --bg: #fff; --surface: #fff; --code-bg: #f3f3f3; }
+    main { max-width: none; padding: 0; }
+    section { break-inside: avoid-page; }
+    ol.flow li, tr, pre, .box { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <div class="eyebrow">Overview · December 2026</div>
+  <h1>Data Reconciliation Studio</h1>
+  <p class="lede">An accelerator on Databricks that checks whether migrated or copied data matches its source, and keeps checking it after go-live. You describe a reconciliation once, the platform runs it with the best available engine, and the results land in one standard set of tables.</p>
+</header>
+
+<section>
+  <h2><span class="n">01</span>The problem and the answer</h2>
+  <div class="pair">
+    <div class="box">
+      <h3>Problem</h3>
+      <ul>
+        <li>Migrations (SQL Server, Oracle, Snowflake → Databricks) need evidence that the data arrived intact: row counts, schema, values, totals.</li>
+        <li>Today's open-source engines can compare, but each has gaps, and both need code, JSON and notebooks.</li>
+        <li>QA teams, analysts and client stakeholders cannot work with that directly.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>Answer</h3>
+      <ul>
+        <li><strong>No new comparison engine.</strong> We wrap two proven ones: <strong>Lakebridge Reconcile</strong> (Databricks Labs) and <strong>DataComPy</strong> (Capital One).</li>
+        <li>One config format, automatic engine choice, one normalized results model.</li>
+        <li>A Databricks App on top (live) to configure, run, schedule and review results without code.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">02</span>Use cases</h2>
+  <ul>
+    <li><strong>Migration sign-off:</strong> prove a source table and its migrated Databricks table match, within agreed tolerances.</li>
+    <li><strong>Ongoing validation:</strong> scheduled checks between layers (e.g. Silver vs Gold) that alert when they drift.</li>
+    <li><strong>Exception investigation:</strong> find which rows and columns differ, and export the full exception list.</li>
+    <li><strong>Client reporting:</strong> a validation report tied to exact table versions and the config that was used.</li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">03</span>How a user works in the app</h2>
+  <ol class="flow">
+    <li><b>Create a reconciliation in the wizard</b><span>Four steps: tables (catalog → schema → table, listed as the user) → columns and keys (auto-matched by name, type check, tolerances, masking, optional transforms, key candidates ranked by uniqueness) → checks (row count, schema, row-by-row with case/space options, totals by group, filters, fail thresholds) → review.</span></li>
+    <li class="gate"><b>Validate as the user <span class="tag">gate</span></b><span>Field-level config errors, table access, type compatibility, every filter and transform planned with <code>EXPLAIN</code>, the engine that will be chosen, and optionally exact duplicate/NULL keys on both sides.</span></li>
+    <li><b>Save as a version</b><span>Each save creates the next immutable config version (nothing is saved if unchanged) and an audit entry. Editing later creates a new version.</span></li>
+    <li><b>Run now, or schedule</b><span>Before starting, the app re-checks that the user can read both tables. Schedules: hourly, daily, weekdays, weekly or cron, in any time zone. They always run the latest version and email on failure.</span></li>
+    <li><b>Monitor</b><span>Live status (queued, starting, running, cancelled), who or which schedule started it, cancel, and "Run again" with the same version.</span></li>
+    <li><b>Review results</b><span>Run history per reconciliation, then per run: each check's pass/fail, the stored differences, the engine and why, and the exact config used.</span></li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="n">04</span>How a run works</h2>
+  <p>Every run is a run of the <code>recon-runner</code> Databricks job (serverless). The app passes the config inline; a CLI run passes a config file. The job takes the config through these steps:</p>
+  <ol class="flow">
+    <li><b>Load and validate the config</b><span>Strict schema: valid identifiers, filters must be one read-only SQL expression, column compare requires join keys.</span></li>
+    <li><b>Schema diff</b><span>Our own column-set comparison in both directions, plus type mismatches. Decides the common columns to compare.</span></li>
+    <li><b>Snapshot versions and row counts</b><span>Records the Delta version of source and target so every result is reproducible.</span></li>
+    <li class="gate"><b>Duplicate-key gate <span class="tag">gate</span></b><span>If join keys are not unique, the column comparison stops and duplicates are reported. Both engines otherwise hide or miscount them.</span></li>
+    <li><b>Aggregates</b><span>SUM / COUNT / MIN / MAX / AVG, optionally grouped (e.g. by region). Run in our own Spark SQL, so they work with either engine.</span></li>
+    <li><b>Route to an engine</b><span>Lakebridge or DataComPy, by the routing rule below. The reason is stored with the run.</span></li>
+    <li><b>Engine adapter</b><span>Converts that engine's output into our standard rows: missing rows per side, value mismatches per column.</span></li>
+    <li><b>Threshold evaluation</b><span>Each check passes or fails against the config's limits (mismatch %, missing-row %, row-count difference %).</span></li>
+    <li><b>Write results</b><span>Into three Delta tables in Unity Catalog. Masked columns are stored as SHA-256 hashes.</span></li>
+  </ol>
+</section>
+
+<section>
+  <h2><span class="n">05</span>The config</h2>
+  <p>The single contract between the wizard, the stored config versions and the runner. Engine-specific settings are derived from it. Users never edit it by hand; the wizard writes it.</p>
+<pre>{
+  "name": "orders_gate",
+  "source": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_source"},
+  "target": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_target"},
+  "join_keys": ["order_id"],
+  "checks": {"aggregates": [{"function": "sum", "columns": ["amount"], "group_by": ["region"]}]},
+  "tolerances": [{"column": "amount", "abs_tol": 0.011}]
+}</pre>
+  <p class="note">Other fields: <code>column_mapping</code>, <code>exclude_columns</code>, source/target filters, <code>options</code> (ignore case / spaces), <code>thresholds</code>, <code>masked_columns</code>, <code>engine</code> (auto by default), <code>mismatch_sample_cap</code>, <code>full_detail</code>.</p>
+</section>
+
+<section>
+  <h2><span class="n">06</span>Engine routing</h2>
+  <p>The two engines complement each other, so each run uses the one that fits:</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Situation</th><th>Engine</th></tr></thead>
+    <tbody>
+      <tr><td>Complete exception file needed (<code>full_detail</code>)</td><td>DataComPy</td></tr>
+      <tr><td>Case- or space-insensitive comparison, with join keys</td><td>DataComPy</td></tr>
+      <tr><td>Case/space options without join keys</td><td>Lakebridge (options ignored, warning recorded)</td></tr>
+      <tr><td>Everything else (default)</td><td>Lakebridge</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Why two engines (measured at 10M rows)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th></th><th>Lakebridge 0.17</th><th>DataComPy 1.3</th></tr></thead>
+    <tbody>
+      <tr><td>External sources (SQL Server, Oracle…)</td><td class="y">Yes, via UC connection</td><td>Needs federation or staging</td></tr>
+      <tr><td>Case / trailing-space control</td><td class="n0">No</td><td class="y">Yes</td></tr>
+      <tr><td>Mismatch detail</td><td>Sampled</td><td class="y">Complete</td></tr>
+      <tr><td>Keyless row-hash check</td><td class="y">Yes</td><td class="n0">No</td></tr>
+      <tr><td>Runtime</td><td>~60 s</td><td>~60–100 s</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2><span class="n">07</span>Results</h2>
+  <p>Same schema whichever engine ran, in <code>sandbox.recon_results</code>:</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Table</th><th>One row per</th><th>Holds</th></tr></thead>
+    <tbody>
+      <tr><td><code>recon_run_summary</code></td><td>Run</td><td>Status, engine and routing reason, config snapshot and hash, table versions, row counts, whether detail is complete</td></tr>
+      <tr><td><code>recon_check_result</code></td><td>Check</td><td>Pass/fail, observed value vs limit (row count, schema, duplicates, missing rows, column mismatches, aggregates)</td></tr>
+      <tr><td><code>recon_mismatch</code></td><td>Difference</td><td>Type, key, column, source vs target value (masked where configured), sampled flag</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>FAILED</strong> is a data finding: the job still succeeds, except on scheduled runs, where it fails the job so the failure email goes out. <strong>ERROR</strong> is an exception: it is recorded, then the job fails.</li>
+    <li>A run links to its config version by id, or by the SHA-256 hash of the canonical config.</li>
+    <li>Writes are idempotent per <code>run_id</code>, so a retried run overwrites its own rows.</li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">08</span>Architecture and security</h2>
+<pre class="arch">Databricks App recon-studio           wizard · run now · schedules · results
+(FastAPI + React)                     reads as the signed-in user (SQL warehouse)
+   │
+   ├─► Lakebase Postgres              definitions, immutable config versions,
+   │                                  schedules, audit log
+   │  start run (config inline)
+   ▼
+recon-runner job (serverless)         gate → route → Lakebridge | DataComPy → adapter
+   ▲  one schedule job per reconciliation starts it on a timer
+   ▼
+Delta results (Unity Catalog)         summary · checks · mismatches (masked)</pre>
+  <ul>
+    <li><strong>Who sees what:</strong> results are read with the user's own token, so Unity Catalog grants apply. A reconciliation and its runs appear only if the user can read both tables. If that check fails, nothing is shown.</li>
+    <li><strong>Who runs what:</strong> runs execute as the runner job's identity, but the app first checks that the requesting user can read both tables. Nobody can use the runner's access to compare tables they can't read.</li>
+    <li><strong>No free-form SQL:</strong> filters and transforms are single expressions on the row's own columns. Subqueries, file reads, secrets, network and AI functions are rejected.</li>
+    <li><strong>Data protection:</strong> sensitive values are hashed at write, and every config change, run submission, cancellation and schedule change is audited.</li>
+    <li><strong>Stability:</strong> the Lakebridge version is pinned and the adapter layer isolates the UI from its output format. DataComPy is the exit path.</li>
+  </ul>
+</section>
+
+<section>
+  <h2><span class="n">09</span>Status and next steps</h2>
+  <div class="status">
+    <div class="done">
+      <h3>Done</h3>
+      <ul>
+        <li>Validation spike: provisional <strong>Go</strong> for Databricks → Databricks. Both engines correct on 10M seeded rows.</li>
+        <li>Runner job end to end for Databricks sources, both engines, masking verified.</li>
+        <li>App deployed: results screens, access control, configuration wizard with validation, Run now, live status, cancel, and schedules with failure email. Verified on the live app.</li>
+      </ul>
+    </div>
+    <div class="next">
+      <h3>Next</h3>
+      <ul>
+        <li>SQL Server sources (waiting on an instance).</li>
+        <li>Mismatch drill-down (by column, key search, hotspots) and masked CSV export.</li>
+        <li>Hardening: column masks, production target, runbook.</li>
+        <li>Later: exception workflow, client report, AI narrative, sign-off.</li>
+      </ul>
+    </div>
+  </div>
+  <h3>Known limits</h3>
+  <ul>
+    <li>Lakebridge never detects trailing-space differences and ignores duplicate keys silently; the gate and routing cover this.</li>
+    <li>Lakebridge's own metadata schema stores raw values; it must be restricted to the runner identity.</li>
+    <li>Lakebridge is a Databricks Labs project with no SLA; its licence needs legal review before client delivery.</li>
+    <li>A schedule's access check happens when it is saved, not at each run. If that user later loses access, the schedule keeps running until someone changes it.</li>
+    <li>Automatic retries are off, because a failed threshold would rerun the whole comparison. Use "Run again" after a transient error.</li>
+    <li>App users need <code>SELECT</code> on the results schema to see runs.</li>
+  </ul>
+</section>
+
+<footer>Sources: README.md, PLAN.md, EXECUTION_PLAN.md, spike/FINDINGS.md in this repository.</footer>
+</main>
+</body>
+</html>
