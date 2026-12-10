@@ -4,9 +4,9 @@
 
 Data Reconciliation Studio is an accelerator for validating data during migrations, and on an ongoing basis, on Databricks.
 
-It does not include a new comparison engine. It wraps two existing ones, **Databricks Labs Lakebridge Reconcile** and **DataComPy**, behind a single config contract. You describe a reconciliation once and the runner chooses the engine. The results land in one normalized set of Delta tables, whichever engine ran. A Databricks App will sit on top of this so analysts can configure, run, investigate and report without touching notebooks or JSON. The app is not built yet.
+It does not include a new comparison engine. It wraps two existing ones, **Databricks Labs Lakebridge Reconcile** and **DataComPy**, behind a single config contract. You describe a reconciliation once and the runner chooses the engine. The results land in one normalized set of Delta tables, whichever engine ran. A Databricks App sits on top of this so analysts can configure, run, investigate and report without touching notebooks or JSON. Today the app is read-only: it lists reconciliations, their run history and each run's checks.
 
-**Status:** Phase 0 (the validation spike) has a provisional **Go** for Databricks → Databricks. Milestone M2 (the engine runner job) works for Databricks sources. SQL Server sources and the app are not built yet. See [EXECUTION_PLAN.md](EXECUTION_PLAN.md#6-progress-log) for progress.
+**Status:** Phase 0 (the validation spike) has a provisional **Go** for Databricks → Databricks. Milestone M2 (the engine runner job) works for Databricks sources. M3 (the app skeleton and read path) is deployed. SQL Server sources, the config wizard and running checks from the app are not built yet. See [EXECUTION_PLAN.md](EXECUTION_PLAN.md#6-progress-log) for progress.
 
 ## How it works
 
@@ -38,14 +38,33 @@ With `engine: "auto"` (the default):
 
 DataComPy covers the two main Lakebridge gaps: it supports case- and space-insensitive comparison, and it returns complete mismatch output where Lakebridge returns samples. Lakebridge is still needed for keyless row-hash checks and for external sources. Details are in [PLAN.md](PLAN.md#2-verified-baseline-docs-checked-december-2026) and [spike/FINDINGS.md](spike/FINDINGS.md).
 
+## The app
+
+The `recon-studio` Databricks App ([app/](app/)) shows three screens: reconciliations with their latest result, a reconciliation's run history, and one run's checks.
+
+- **Identity.** Every read of results runs as the signed-in user (Databricks Apps user authorization, scope `sql`), so Unity Catalog grants apply. A reconciliation, and its runs, appear only if the user can `SELECT` both compared tables. The app tests this with a zero-row query as the user and caches the answer for 60 seconds.
+- **App state** lives in Lakebase (project `recon-studio`, schema `recon`): definitions, immutable config versions and an audit log. The app's service principal creates and owns the schema on startup.
+- **Linking runs.** A run belongs to a config version through `config_version_id` or, for runs started from a file, through `config_hash` (the SHA-256 of the canonical config JSON, `ReconConfig.content_hash()`).
+- The configs in [configs/](configs/) are imported as examples on startup. A changed file becomes a new version.
+
+Build and deploy:
+
+```bash
+python scripts/build_app.py          # frontend -> app/static, engine + example configs -> app/
+databricks bundle deploy --profile target
+databricks bundle run recon_studio --profile target
+```
+
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | [src/recon_engine/](src/recon_engine/) | Python package: `models.py` (the `ReconConfig` contract), `plan.py`, `checks.py`, `routing.py`, `results.py` (Delta results store), `spark_ops.py`, `lakebridge_spec.py`, `runners/` (engine adapters) |
 | [jobs/recon_runner.py](jobs/recon_runner.py) | Entry point for the `recon-runner` job |
+| [app/](app/) | Databricks App: FastAPI backend (`app/backend/`) and React frontend (`app/frontend/`) |
+| [scripts/build_app.py](scripts/build_app.py) | Builds the app bundle (frontend, engine package, example configs) before deploy |
 | [configs/](configs/) | Example `ReconConfig` files, used as integration test cases |
-| [resources/](resources/) | Bundle job definitions: runner, seed data and spike jobs |
+| [resources/](resources/) | Bundle resources: runner, seed data and spike jobs, and the app |
 | [databricks.yml](databricks.yml) | Databricks Asset Bundle, target `dev` |
 | [spike/](spike/) | Phase 0 spike scripts, a 10M-row seed data generator, cost SQL and [FINDINGS.md](spike/FINDINGS.md) |
 | [tests/](tests/) | Unit tests (local), plus the [integration test procedure](tests/integration/README.md) (workspace) |
