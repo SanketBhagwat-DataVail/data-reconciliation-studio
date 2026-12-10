@@ -107,8 +107,8 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 
 1. **Dev workspace:** ✅ `target` profile, https://dbc-96494b8f-6b86.cloud.databricks.com (workspace 7474645607548631, AWS).
 2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB?
-3. **Lakebase availability:** ✅ available (autoscaling projects). We create a new project `recon-studio`.
-4. **Frontend stack:** PLAN.md says FastAPI + React. The Databricks Apps default is AppKit (Node/TS); we keep FastAPI + React unless you prefer AppKit.
+3. **Lakebase availability:** ✅ project `recon-studio` created (production branch, 0.5–1 CU, scales to zero after 5 minutes).
+4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
 
 ## 6. Progress log
 
@@ -127,8 +127,18 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
   - Deviations from plan: run status lives in the Delta `recon_run_summary` until Lakebase arrives in M3; `recon_snapshot` is folded into the summary (source/target Delta version); aggregates run in our own Spark SQL, not Lakebridge, so they work for either engine.
   - Not yet: external (SQL Server) sources, keyless row-hash checks, per-run grant check (M5).
   - Security note: Lakebridge's own metadata schema (`sandbox.recon_lakebridge`) stores **raw, unmasked** values. It must be restricted to the runner identity (M7).
-- Local dev: `uv sync` works (slow network), 24 unit tests pass, ruff clean.
+- Local dev: `uv sync` works (slow network), unit tests pass, ruff clean.
 - Note for configs: use `abs_tol` slightly above 0.01 (e.g. 0.011) for `amount`, to avoid float edge cases on the "within tolerance" bucket.
+
+**2026-12-10**
+- **M3 ✅**: app `recon-studio` deployed from the bundle (`resources/app.yml`, `app/`). https://recon-studio-7474645607548631.aws.databricksapps.com
+  - FastAPI backend reads results with the user's token (user authorization, scope `sql`) through the Statement Execution API; React screens: reconciliations → run history → run results (checks, stored differences, routing, config).
+  - Lakebase schema `recon` (owned by the app's service principal): `definition`, `config_version` (append-only, enforced by trigger), `audit_event` (append-only). Example configs are imported on startup; a changed file becomes a new version.
+  - Access: a definition and its runs are shown only if the user can `SELECT` both tables (zero-row probe as the user, cached 60 s; fails closed). A run on an unreadable table returns 404, the same as a missing run.
+  - Verified against the deployed app: the 3 definitions list with their M2 runs; run 605982543182670 shows the same checks and counts as `tests/integration/README.md`.
+  - Fix found while linking: the runner hashes the canonical config (`ReconConfig.content_hash()`), not the file bytes. The app now uses the same function. The first seed (wrong hashes) stays as v1 of each definition; v2 is current.
+  - Access verified on the live app with a temporary service principal that had `SELECT` on `sandbox.recon_results` (it could read all 5 run summaries directly): no table access → empty list, run and definition 404; `SELECT` on the target only → still empty; on both tables → all 3 definitions and the run (200). The principal, its grants and its app permission were removed afterwards.
+  - Results tables (`sandbox.recon_results`) need `SELECT` for app users; today only workspace users who already have it can see runs.
 
 ## 7. First execution session (proposed)
 

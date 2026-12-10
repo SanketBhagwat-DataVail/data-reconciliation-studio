@@ -114,3 +114,21 @@ def test_config_is_immutable():
     cfg = ReconConfig.model_validate(base())
     with pytest.raises(ValidationError):
         cfg.name = "other"
+
+
+def test_content_hash_ignores_formatting_but_not_content():
+    import json
+
+    from recon_engine.models import ReconConfig
+
+    raw = {
+        "name": "h",
+        "source": {"catalog": "c", "schema": "s", "table": "a"},
+        "target": {"catalog": "c", "schema": "s", "table": "b"},
+        "join_keys": ["id"],
+    }
+    compact = ReconConfig.from_json(json.dumps(raw))
+    pretty = ReconConfig.from_json(json.dumps(raw, indent=4).replace("\n", "\r\n"))
+    assert compact.content_hash() == pretty.content_hash()
+    changed = ReconConfig.from_json(json.dumps({**raw, "join_keys": ["id2"]}))
+    assert changed.content_hash() != compact.content_hash()

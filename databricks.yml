@@ -4,6 +4,15 @@ bundle:
 include:
   - resources/*.yml
 
+sync:
+  # Built by scripts/build_app.py; ignored by git but deployed with the app.
+  include:
+    - app/static/**
+    - app/recon_engine/**
+    - app/seed_configs/**
+  exclude:
+    - app/frontend/**
+
 variables:
   catalog:
     description: Unity Catalog catalog for spike data and results
@@ -14,6 +23,12 @@ variables:
   results_schema:
     description: Schema for normalized reconciliation results
     default: recon_results
+  warehouse_id:
+    description: SQL warehouse the app queries as the signed-in user
+    default: 5c7c72ebf856f7c4
+  lakebase_project:
+    description: Lakebase project holding app state (definitions, config versions, audit)
+    default: recon-studio
   seed_rows:
     description: Number of source rows to generate
     default: "10000000"
