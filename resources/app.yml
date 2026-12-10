@@ -17,3 +17,9 @@ resources:
             branch: projects/${var.lakebase_project}/branches/production
             database: projects/${var.lakebase_project}/branches/production/databases/databricks-postgres
             permission: CAN_CONNECT_AND_CREATE
+        # Run now and schedules: the app's service principal starts the runner job, which
+        # runs as the job's own identity. The app first checks the user can read both tables.
+        - name: runner-job
+          job:
+            id: ${resources.jobs.recon_runner.id}
+            permission: CAN_MANAGE_RUN

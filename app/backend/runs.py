@@ -39,16 +39,21 @@ class VersionIndex:
     def __init__(self, versions: Iterable[dict]):
         self.by_id: dict[str, VersionRef] = {}
         self.by_hash: dict[str, VersionRef] = {}
+        self.hash_of: dict[str, str] = {}
         for v in sorted(versions, key=lambda v: v["version"]):
             ref = VersionRef(v["definition_id"], v["config_version_id"], v["version"])
             self.by_id[v["config_version_id"]] = ref
+            self.hash_of[v["config_version_id"]] = v["config_hash"]
             # Identical config text in two versions: the latest version wins.
             self.by_hash[v["config_hash"]] = ref
 
     def resolve(self, run: dict) -> VersionRef | None:
-        return self.by_id.get(run.get("config_version_id") or "") or self.by_hash.get(
-            run.get("config_hash") or ""
-        )
+        """The version a run used. An id only counts if the run's config hash matches it,
+        so a run started outside the app with a borrowed id can't pose as that version."""
+        vid = run.get("config_version_id") or ""
+        if vid in self.by_id and self.hash_of[vid] == run.get("config_hash"):
+            return self.by_id[vid]
+        return self.by_hash.get(run.get("config_hash") or "")
 
 
 def _in_list(prefix: str, values: list[str], params: dict) -> str:

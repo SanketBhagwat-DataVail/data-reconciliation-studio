@@ -18,6 +18,7 @@ class Settings:
     seed_dir: Path
     static_dir: Path
     access_ttl_s: int
+    runner_job_id: int | None  # recon-runner job; None disables Run now and schedules
 
     def results_table(self, name: str) -> str:
         return f"`{self.results_catalog}`.`{self.results_schema}`.`{name}`"
@@ -34,4 +35,7 @@ def load() -> Settings:
         seed_dir=Path(os.environ.get("RECON_SEED_DIR", APP_ROOT / "seed_configs")),
         static_dir=APP_ROOT / "static",
         access_ttl_s=int(os.environ.get("RECON_ACCESS_TTL_S", "60")),
+        runner_job_id=int(os.environ["RECON_RUNNER_JOB_ID"])
+        if os.environ.get("RECON_RUNNER_JOB_ID")
+        else None,
     )

@@ -1,4 +1,4 @@
-"""App state in Lakebase (Postgres): definitions, immutable config versions, audit.
+"""App state in Lakebase (Postgres): definitions, immutable config versions, schedules, audit.
 
 The app's service principal creates and owns schema `recon` on startup. Run status and
 results stay in Delta (written by the runner job) and are read as the user.
@@ -54,6 +54,20 @@ CREATE TABLE IF NOT EXISTS recon.audit_event (
     entity_type text,
     entity_id   text,
     details     jsonb
+);
+
+-- One schedule per definition; job_id is its schedule job (owned by the app).
+CREATE TABLE IF NOT EXISTS recon.schedule (
+    definition_id uuid PRIMARY KEY REFERENCES recon.definition (definition_id),
+    job_id        bigint NOT NULL,
+    cron          text NOT NULL,
+    timezone      text NOT NULL,
+    paused        boolean NOT NULL DEFAULT false,
+    notify        text[] NOT NULL,
+    version       int NOT NULL,          -- config version the schedule job runs
+    created_by    text NOT NULL,
+    updated_by    text NOT NULL,
+    updated_at    timestamptz NOT NULL DEFAULT now()
 );
 
 -- Config versions and audit events are append-only.
@@ -135,6 +149,12 @@ class Store:
             " VALUES (%s, %s, %s, %s, %s)",
             (actor, action, entity_type, entity_id, Jsonb(details or {})),
         )
+
+    def record(
+        self, actor: str, action: str, entity_type: str, entity_id: str, details: dict
+    ) -> None:
+        with self.pool.connection() as conn:
+            self.audit(conn, actor, action, entity_type, entity_id, details)
 
     def save_config(self, config_text: str, config_hash: str, actor: str) -> tuple[str, int, bool]:
         """Save a config as the next immutable version of its definition (by name).
@@ -247,3 +267,81 @@ class Store:
                 "SELECT config_version_id::text, definition_id::text, version, config_hash,"
                 " created_by, created_at FROM recon.config_version"
             ).fetchall()
+
+    def config_of(self, definition_id: str, version: int | None = None) -> dict | None:
+        """A config version (the latest if version is None) with its text."""
+        with self.pool.connection() as conn:
+            return conn.execute(
+                "SELECT config_version_id::text, version, config_text, config_hash"
+                " FROM recon.config_version WHERE definition_id = %s"
+                " AND (%s::int IS NULL OR version = %s::int)"
+                " ORDER BY version DESC LIMIT 1",
+                (definition_id, version, version),
+            ).fetchone()
+
+    def schedules(self) -> dict[str, dict]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT *, definition_id::text AS definition_id FROM recon.schedule"
+            )
+            return {r["definition_id"]: _schedule_out(r) for r in rows.fetchall()}
+
+    def schedule_of(self, definition_id: str) -> dict | None:
+        with self.pool.connection() as conn:
+            row = conn.execute(
+                "SELECT *, definition_id::text AS definition_id FROM recon.schedule"
+                " WHERE definition_id = %s",
+                (definition_id,),
+            ).fetchone()
+        return _schedule_out(row) if row else None
+
+    def change_schedule(self, definition_id: str, change: Callable[[Any, dict | None], Any]):
+        """Run `change(conn, current_schedule)` holding the definition's row lock.
+
+        Serializes schedule edits (and new versions) of one definition, so two requests
+        never create two schedule jobs. `change` does the Jobs API call and the write.
+        """
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute(
+                "SELECT 1 FROM recon.definition WHERE definition_id = %s FOR UPDATE",
+                (definition_id,),
+            )
+            row = conn.execute(
+                "SELECT *, definition_id::text AS definition_id FROM recon.schedule"
+                " WHERE definition_id = %s",
+                (definition_id,),
+            ).fetchone()
+            return change(conn, _schedule_out(row) if row else None)
+
+    def put_schedule(self, conn, s: dict, actor: str) -> None:
+        conn.execute(
+            """
+            INSERT INTO recon.schedule (definition_id, job_id, cron, timezone, paused, notify,
+                                        version, created_by, updated_by)
+            VALUES (%(definition_id)s, %(job_id)s, %(cron)s, %(timezone)s, %(paused)s,
+                    %(notify)s, %(version)s, %(actor)s, %(actor)s)
+            ON CONFLICT (definition_id) DO UPDATE SET
+                job_id = EXCLUDED.job_id, cron = EXCLUDED.cron, timezone = EXCLUDED.timezone,
+                paused = EXCLUDED.paused, notify = EXCLUDED.notify, version = EXCLUDED.version,
+                updated_by = EXCLUDED.updated_by, updated_at = now()
+            """,
+            {**s, "actor": actor},
+        )
+
+    def delete_schedule(self, conn, definition_id: str) -> None:
+        conn.execute("DELETE FROM recon.schedule WHERE definition_id = %s", (definition_id,))
+
+
+def _schedule_out(r: dict) -> dict:
+    return {
+        "definition_id": r["definition_id"],
+        "job_id": r["job_id"],
+        "cron": r["cron"],
+        "timezone": r["timezone"],
+        "paused": r["paused"],
+        "notify": list(r["notify"]),
+        "version": r["version"],
+        "created_by": r["created_by"],
+        "updated_by": r["updated_by"],
+        "updated_at": r["updated_at"].isoformat(),
+    }

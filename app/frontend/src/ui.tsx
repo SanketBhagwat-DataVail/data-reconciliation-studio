@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 // ---------- data loading ----------
 
@@ -7,23 +7,67 @@ export type Load<T> =
   | { state: "error"; message: string; status?: number }
   | { state: "ready"; data: T };
 
-export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): [Load<T>, () => void] {
+/** Load data; `retry` reloads with a spinner, `refresh` reloads quietly (polling). */
+export function useLoad<T>(
+  fn: () => Promise<T>,
+  deps: unknown[],
+): [Load<T>, () => void, (queue?: boolean) => void] {
   const [load, setLoad] = useState<Load<T>>({ state: "loading" });
   const [tick, setTick] = useState(0);
+  const quietNext = useRef(false);
+  const inFlight = useRef(false);
+  const pending = useRef(false);
   useEffect(() => {
     let live = true;
-    setLoad({ state: "loading" });
-    fn().then(
-      (data) => live && setLoad({ state: "ready", data }),
-      (e: { message?: string; status?: number }) =>
-        live && setLoad({ state: "error", message: e.message ?? String(e), status: e.status }),
-    );
+    const quiet = quietNext.current;
+    quietNext.current = false;
+    if (!quiet) setLoad({ state: "loading" });
+    inFlight.current = true;
+    fn()
+      .then(
+        (data) => live && setLoad({ state: "ready", data }),
+        (e: { message?: string; status?: number }) => {
+          // A failed quiet refresh keeps the page as it was.
+          if (live && !quiet)
+            setLoad({ state: "error", message: e.message ?? String(e), status: e.status });
+        },
+      )
+      .finally(() => {
+        if (!live) return;
+        inFlight.current = false;
+        if (pending.current) {
+          pending.current = false;
+          quietNext.current = true;
+          setTick((t) => t + 1);
+        }
+      });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
-  return [load, () => setTick((t) => t + 1)];
+  const retry = () => setTick((t) => t + 1);
+  /** Reload quietly. If a request is running, it must finish first (starting another
+   * would discard its answer); `queue` then reloads right after it, else this is skipped. */
+  const refresh = (queue = true) => {
+    if (inFlight.current) {
+      if (queue) pending.current = true;
+      return;
+    }
+    quietNext.current = true;
+    setTick((t) => t + 1);
+  };
+  return [load, retry, refresh];
+}
+
+/** Call `fn` every `ms` while `on` is true. Pass a poll that skips when busy. */
+export function useInterval(fn: () => void, ms: number, on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const t = window.setInterval(fn, ms);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, ms]);
 }
 
 export function Loading({ label = "Loading" }: { label?: string }) {
@@ -68,6 +112,24 @@ export function Warnings({ items }: { items: string[] | null | undefined }) {
   );
 }
 
+let mePromise: Promise<string | null> | null = null;
+
+/** The signed-in user's email (fetched once per page load). */
+export function useMe(): string | null {
+  const [me, setMe] = useState<string | null>(null);
+  useEffect(() => {
+    mePromise ??= fetch("/api/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => (b ? (b.user as string) : null), () => null);
+    let live = true;
+    mePromise.then((u) => live && setMe(u));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return me;
+}
+
 // ---------- status ----------
 
 const STATUS_CLASS: Record<string, string> = {
@@ -75,7 +137,12 @@ const STATUS_CLASS: Record<string, string> = {
   FAILED: "bad",
   ERROR: "bad",
   RUNNING: "info",
+  STARTING: "info",
+  QUEUED: "info",
+  CANCELED: "muted",
 };
+
+export const ACTIVE_STATUSES = new Set(["QUEUED", "STARTING", "RUNNING"]);
 
 export function StatusBadge({ status }: { status: string | null | undefined }) {
   if (!status) return <span className="badge muted">No runs</span>;
@@ -88,6 +155,7 @@ export function PassBadge({ passed }: { passed: boolean | null }) {
 }
 
 function label(s: string) {
+  if (s === "CANCELED") return "Cancelled";
   return s.charAt(0) + s.slice(1).toLowerCase();
 }
 

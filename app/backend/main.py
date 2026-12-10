@@ -1,8 +1,10 @@
 """Data Reconciliation Studio API (FastAPI) and static frontend.
 
 Identity: on Databricks Apps every data read uses the signed-in user's forwarded token,
-so Unity Catalog decides what they see. The app's own identity is used only for
-Lakebase (app state). A request without a user token is refused when deployed.
+so Unity Catalog decides what they see. The app's own identity is used for Lakebase
+(app state) and for the Jobs API (starting, watching and scheduling runner runs, after
+the user's own access is checked; see runner_jobs). A request without a user token is
+refused when deployed.
 """
 
 from __future__ import annotations
@@ -10,18 +12,22 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated
 
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.errors import DatabricksError
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import checks_sql as sqlc
+from . import runner_jobs as rj
 from .access import AccessCache, probe_sql, readable_tables
 from .runs import VersionIndex, attach, runs_query, tables_to_check
 from .settings import APP_ROOT, Settings, load
@@ -62,12 +68,49 @@ def normalize_config(text: str) -> tuple[str, str]:
     return config.to_json(), config.content_hash()
 
 
+class JobRuns:
+    """Recent and active runner job runs (as the app), shared by all users for a few seconds."""
+
+    def __init__(self, client: WorkspaceClient, job_id: int | None, ttl_s: float = 5.0):
+        self.client = client
+        self.job_id = job_id
+        self.ttl_s = ttl_s
+        self._at = -1e9
+        self._runs: list[dict] = []
+        self._lock = threading.Lock()
+
+    def _list(self, **query) -> list[dict]:
+        resp = self.client.api_client.do(
+            "GET", "/api/2.2/jobs/runs/list", query={"job_id": self.job_id, "limit": 25, **query}
+        )
+        return [rj.job_run_out(r) for r in resp.get("runs", [])]
+
+    def all(self) -> list[dict]:
+        if self.job_id is None:
+            return []
+        with self._lock:
+            if time.monotonic() - self._at > self.ttl_s:
+                runs = {r["run_id"]: r for r in self._list()}
+                runs.update({r["run_id"]: r for r in self._list(active_only="true")})
+                self._runs = list(runs.values())
+                self._at = time.monotonic()
+            return self._runs
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._at = -1e9
+
+    def of(self, definition_id: str) -> list[dict]:
+        return [r for r in self.all() if r["definition_id"] == definition_id]
+
+
 @dataclass
 class State:
     settings: Settings
     store: Store
     access: AccessCache
     app_client: WorkspaceClient
+    job_runs: JobRuns
 
 
 @asynccontextmanager
@@ -94,7 +137,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     store = Store(pool)
     store.migrate()
     store.seed(settings.seed_dir, normalize_config)
-    app.state.s = State(settings, store, AccessCache(settings.access_ttl_s), app_client)
+    app.state.s = State(
+        settings,
+        store,
+        AccessCache(settings.access_ttl_s),
+        app_client,
+        JobRuns(app_client, settings.runner_job_id),
+    )
     try:
         yield
     finally:
@@ -108,6 +157,12 @@ app = FastAPI(title="Data Reconciliation Studio", lifespan=lifespan)
 async def sql_error(_: Request, e: SqlError) -> JSONResponse:
     log.warning("warehouse error: %s", e.message)
     return JSONResponse({"detail": f"SQL warehouse error: {e.message[:500]}"}, status_code=502)
+
+
+@app.exception_handler(DatabricksError)
+async def jobs_error(_: Request, e: DatabricksError) -> JSONResponse:
+    log.warning("Databricks API error: %s", e)
+    return JSONResponse({"detail": f"Jobs API error: {str(e)[:500]}"}, status_code=502)
 
 
 @dataclass
@@ -187,14 +242,41 @@ def me(ctx: User) -> dict:
 def list_definitions(ctx: User) -> dict:
     warnings: list[str] = []
     defs = visible(ctx, warnings)
-    _, runs = load_runs(ctx, defs)
+    index, runs = load_runs(ctx, defs)
+    job_runs = job_runs_or_warn(ctx, warnings)
+    schedules = ctx.s.store.schedules()
     out = []
     for d in defs:
-        mine = [r for r in runs if r["definition_id"] == d["definition_id"]]
+        mine = history(
+            [r for r in runs if r["definition_id"] == d["definition_id"]],
+            [j for j in job_runs if j["definition_id"] == d["definition_id"]],
+            index,
+        )
         out.append(
-            {**definition_out(d), "run_count": len(mine), "latest_run": mine[0] if mine else None}
+            {
+                **definition_out(d),
+                "run_count": len(mine),
+                "latest_run": mine[0] if mine else None,
+                "active_runs": sum(r["active"] for r in mine),
+                "schedule": schedules.get(d["definition_id"]),
+            }
         )
     return {"definitions": out, "warnings": warnings}
+
+
+def job_runs_or_warn(ctx: UserCtx, warnings: list[str]) -> list[dict]:
+    """Runner job runs; the page still loads (without live status) if the Jobs API fails."""
+    try:
+        return ctx.s.job_runs.all()
+    except DatabricksError as e:
+        log.warning("listing runner runs failed: %s", e)
+        warnings.append("Live run status is unavailable right now; finished runs are shown.")
+        return []
+
+
+def history(summaries: list[dict], job_runs: list[dict], index: VersionIndex) -> list[dict]:
+    version_of = {k: v.version for k, v in index.by_id.items()}
+    return rj.merge_runs(summaries, job_runs, version_of)
 
 
 @app.get("/api/definitions/{definition_id}")
@@ -203,11 +285,14 @@ def get_definition(definition_id: str, ctx: User) -> dict:
     defs = [d for d in visible(ctx, warnings) if d["definition_id"] == definition_id]
     if not defs:
         raise HTTPException(404, "definition not found")
-    _, runs = load_runs(ctx, defs)
+    index, runs = load_runs(ctx, defs)
+    job_runs = [j for j in job_runs_or_warn(ctx, warnings) if j["definition_id"] == definition_id]
     return {
         "definition": {**definition_out(defs[0]), "config": defs[0]["config"]},
         "versions": ctx.s.store.versions_of(definition_id),
-        "runs": runs,
+        "runs": history(runs, job_runs, index),
+        "schedule": ctx.s.store.schedule_of(definition_id),
+        "can_run": ctx.s.settings.runner_job_id is not None,
         "warnings": warnings,
     }
 
@@ -262,6 +347,17 @@ def get_run(run_id: str, ctx: User) -> dict:
         {"run_id": run_id},
     )
     run["config"] = parse_json(run.pop("config_json", None))
+    job = next(
+        (j for j in job_runs_or_warn(ctx, warnings) if j["run_id"] == str(run["run_id"])), None
+    )
+    status, message = rj.display_status(run["status"], job)
+    run.update(
+        status=status,
+        error_message=run.get("error_message") or message,
+        active=bool(job and job["active"]),
+        requested_by=job["requested_by"] if job else None,
+        trigger=job["trigger"] if job else None,
+    )
     return {
         "run": {**run, "definition_id": ref.definition_id, "version": ref.version},
         "definition": definition_out(defs[0]),
@@ -407,7 +503,10 @@ def _save(ctx: UserCtx, body: ConfigIn, definition_id: str | None) -> dict:
     def_id, version, created = ctx.s.store.save_config(
         config.to_json(), config.content_hash(), ctx.user
     )
-    return {"definition_id": def_id, "version": version, "created": created, **report}
+    out = {"definition_id": def_id, "version": version, "created": created, **report}
+    if created and version > 1:
+        out["schedule_warning"] = follow_latest(ctx, def_id)
+    return out
 
 
 @app.post("/api/definitions", status_code=201)
@@ -421,6 +520,265 @@ def create_version(definition_id: str, body: ConfigIn, ctx: User):
     if not any(d["definition_id"] == definition_id for d in visible(ctx, [])):
         raise HTTPException(404, "definition not found")
     return _save(ctx, body, definition_id)
+
+
+# ---------- run now, cancel, schedules (M5) ----------
+
+
+def visible_definition(ctx: UserCtx, definition_id: str) -> dict:
+    d = next((d for d in visible(ctx, []) if d["definition_id"] == definition_id), None)
+    if d is None:
+        raise HTTPException(404, "definition not found")
+    return d
+
+
+def runner_job_id(ctx: UserCtx) -> int:
+    if ctx.s.settings.runner_job_id is None:
+        raise HTTPException(503, "Running from the app is not configured (RECON_RUNNER_JOB_ID).")
+    return ctx.s.settings.runner_job_id
+
+
+def checked_version(ctx: UserCtx, definition_id: str, version: int | None) -> dict:
+    """The config version to run, after checking it again as the user.
+
+    This is the grant check: the runner reads the tables with its own identity, so the
+    requesting user must be able to read both tables (and the config must still be valid
+    against them) now, not just when it was saved.
+    """
+    cv = ctx.s.store.config_of(definition_id, version)
+    if cv is None:
+        raise HTTPException(404, f"version {version} not found")
+    report, _ = validate_config(ctx, json.loads(cv["config_text"]), False, definition_id)
+    if not report["valid"]:
+        raise HTTPException(
+            422,
+            {
+                "message": f"Version {cv['version']} can't run: it has errors.",
+                "issues": report["issues"],
+            },
+        )
+    return cv
+
+
+class RunIn(BaseModel):
+    version: int | None = None  # default: the latest version
+    request_key: str | None = None  # same key, same run (double clicks, retried requests)
+
+
+@app.post("/api/definitions/{definition_id}/runs", status_code=202)
+def run_now(definition_id: str, body: RunIn, ctx: User) -> dict:
+    job_id = runner_job_id(ctx)
+    d = visible_definition(ctx, definition_id)
+    cv = checked_version(ctx, definition_id, body.version)
+    try:
+        params = rj.run_parameters(
+            config_text=cv["config_text"],
+            config_version_id=cv["config_version_id"],
+            definition_id=definition_id,
+            requested_by=ctx.user,
+            fail_on_breach=False,
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    started = ctx.s.app_client.jobs.run_now(
+        job_id,
+        job_parameters=params,
+        idempotency_token=(body.request_key or None) and body.request_key[:64],
+    )
+    run_id = str(started.response.run_id)
+    ctx.s.job_runs.invalidate()
+    ctx.s.store.record(
+        ctx.user,
+        "run.submit",
+        "run",
+        run_id,
+        {
+            "definition_id": definition_id,
+            "name": d["name"],
+            "version": cv["version"],
+            "config_version_id": cv["config_version_id"],
+        },
+    )
+    return {"run_id": run_id, "version": cv["version"]}
+
+
+@app.post("/api/runs/{run_id}/cancel")
+def cancel_run(run_id: str, ctx: User) -> dict:
+    runner_job_id(ctx)
+    job = next((j for j in ctx.s.job_runs.all() if j["run_id"] == run_id), None)
+    if job is None or not job["definition_id"]:
+        raise HTTPException(404, "run not found")
+    visible_definition(ctx, job["definition_id"])
+    if not job["active"]:
+        raise HTTPException(409, "The run has already finished.")
+    ctx.s.app_client.jobs.cancel_run(int(run_id))
+    ctx.s.job_runs.invalidate()
+    ctx.s.store.record(
+        ctx.user, "run.cancel", "run", run_id, {"definition_id": job["definition_id"]}
+    )
+    return {"run_id": run_id, "cancelled": True}
+
+
+class ScheduleIn(BaseModel):
+    cron: str
+    timezone: str = "UTC"
+    paused: bool = False
+    notify: list[str]
+
+
+def _jobs(ctx: UserCtx, method: str, path: str, body: dict) -> dict:
+    return ctx.s.app_client.api_client.do(method, path, body=body)
+
+
+def _apply_schedule(
+    ctx: UserCtx,
+    d: dict,
+    cv: dict,
+    current: dict | None,
+    cron: str,
+    tz: str,
+    paused: bool,
+    notify: list[str],
+) -> int:
+    """Create or update the definition's schedule job; returns its job id."""
+    settings = rj.schedule_job_settings(
+        definition_name=d["name"],
+        definition_id=d["definition_id"],
+        runner_job_id=runner_job_id(ctx),
+        params=rj.run_parameters(
+            config_text=cv["config_text"],
+            config_version_id=cv["config_version_id"],
+            definition_id=d["definition_id"],
+            requested_by=f"schedule (set by {(current or {}).get('created_by') or ctx.user})",
+            fail_on_breach=True,
+        ),
+        cron=cron,
+        timezone=tz,
+        paused=paused,
+        notify=notify,
+    )
+    if current:
+        _jobs(
+            ctx,
+            "POST",
+            "/api/2.2/jobs/reset",
+            {"job_id": current["job_id"], "new_settings": settings},
+        )
+        return current["job_id"]
+    job_id = int(_jobs(ctx, "POST", "/api/2.2/jobs/create", settings)["job_id"])
+    try:  # let the person who scheduled it see the schedule job's runs in Jobs
+        ctx.s.app_client.api_client.do(
+            "PATCH",
+            f"/api/2.0/permissions/jobs/{job_id}",
+            body={"access_control_list": [{"user_name": ctx.user, "permission_level": "CAN_VIEW"}]},
+        )
+    except DatabricksError as e:
+        log.warning("could not share schedule job %s with %s: %s", job_id, ctx.user, e)
+    return job_id
+
+
+@app.put("/api/definitions/{definition_id}/schedule")
+def put_schedule(definition_id: str, body: ScheduleIn, ctx: User) -> dict:
+    runner_job_id(ctx)
+    d = visible_definition(ctx, definition_id)
+    try:
+        cron, tz, notify = rj.check_schedule(body.cron, body.timezone, body.notify)
+    except rj.ScheduleError as e:
+        raise HTTPException(422, str(e)) from e
+    cv = checked_version(ctx, definition_id, None)
+
+    def change(conn, current):
+        try:
+            job_id = _apply_schedule(ctx, d, cv, current, cron, tz, body.paused, notify)
+        except DatabricksError as e:
+            if getattr(e, "error_code", "") in ("INVALID_PARAMETER_VALUE", "MALFORMED_REQUEST"):
+                raise HTTPException(422, f"The schedule was rejected: {e}") from e
+            raise
+        s = {
+            "definition_id": definition_id,
+            "job_id": job_id,
+            "cron": cron,
+            "timezone": tz,
+            "paused": body.paused,
+            "notify": notify,
+            "version": cv["version"],
+        }
+        ctx.s.store.put_schedule(conn, s, ctx.user)
+        ctx.s.store.audit(
+            conn,
+            ctx.user,
+            "schedule.update" if current else "schedule.create",
+            "definition",
+            definition_id,
+            {k: v for k, v in s.items() if k != "definition_id"},
+        )
+
+    ctx.s.store.change_schedule(definition_id, change)
+    return {"schedule": ctx.s.store.schedule_of(definition_id)}
+
+
+@app.delete("/api/definitions/{definition_id}/schedule")
+def delete_schedule(definition_id: str, ctx: User) -> dict:
+    visible_definition(ctx, definition_id)
+
+    def change(conn, current):
+        if current is None:
+            raise HTTPException(404, "no schedule")
+        try:
+            _jobs(ctx, "POST", "/api/2.2/jobs/delete", {"job_id": current["job_id"]})
+        except DatabricksError as e:
+            if getattr(e, "error_code", "") != "RESOURCE_DOES_NOT_EXIST":
+                raise
+        ctx.s.store.delete_schedule(conn, definition_id)
+        ctx.s.store.audit(
+            conn,
+            ctx.user,
+            "schedule.delete",
+            "definition",
+            definition_id,
+            {"job_id": current["job_id"], "cron": current["cron"]},
+        )
+
+    ctx.s.store.change_schedule(definition_id, change)
+    return {"schedule": None}
+
+
+def follow_latest(ctx: UserCtx, definition_id: str) -> str | None:
+    """After a new version is saved, point the schedule job at it. Returns a warning."""
+    if ctx.s.settings.runner_job_id is None:
+        return None
+    d = visible_definition(ctx, definition_id)
+    cv = ctx.s.store.config_of(definition_id)
+
+    def change(conn, current):
+        if current is None or current["version"] == cv["version"]:
+            return None
+        _apply_schedule(
+            ctx,
+            d,
+            cv,
+            current,
+            current["cron"],
+            current["timezone"],
+            current["paused"],
+            current["notify"],
+        )
+        ctx.s.store.put_schedule(conn, {**current, "version": cv["version"]}, ctx.user)
+        ctx.s.store.audit(
+            conn,
+            ctx.user,
+            "schedule.update",
+            "definition",
+            definition_id,
+            {"version": cv["version"], "reason": "new config version"},
+        )
+        return None
+
+    try:
+        return ctx.s.store.change_schedule(definition_id, change)
+    except (DatabricksError, ValueError) as e:
+        log.warning("schedule of %s not moved to the new version: %s", definition_id, e)
+        return "Saved, but the schedule still runs the previous version: " + str(e)[:300]
 
 
 @app.get("/api/health")

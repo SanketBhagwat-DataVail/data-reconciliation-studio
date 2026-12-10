@@ -1,4 +1,12 @@
-export type RunStatus = "RUNNING" | "PASSED" | "FAILED" | "ERROR" | string;
+export type RunStatus =
+  | "QUEUED"
+  | "STARTING"
+  | "RUNNING"
+  | "PASSED"
+  | "FAILED"
+  | "ERROR"
+  | "CANCELED"
+  | string;
 
 export interface RunRow {
   run_id: string;
@@ -16,7 +24,25 @@ export interface RunRow {
   checks_total: number | null;
   checks_failed: number | null;
   definition_id: string;
+  version: number | null;
+  // Live state from the runner job (M5). Runs without results yet have has_results false.
+  has_results: boolean;
+  active: boolean;
+  requested_by: string | null;
+  trigger: "manual" | "schedule" | null;
+}
+
+export interface Schedule {
+  definition_id: string;
+  job_id: number;
+  cron: string;
+  timezone: string;
+  paused: boolean;
+  notify: string[];
   version: number;
+  created_by: string;
+  updated_by: string;
+  updated_at: string;
 }
 
 export interface Definition {
@@ -38,6 +64,8 @@ export interface Definition {
 export interface DefinitionListItem extends Definition {
   run_count: number;
   latest_run: RunRow | null;
+  active_runs: number;
+  schedule: Schedule | null;
 }
 
 export interface CheckRow {
@@ -137,6 +165,7 @@ export interface SaveResult extends ValidationReport {
   definition_id: string;
   version: number;
   created: boolean;
+  schedule_warning?: string | null;
 }
 
 export interface VersionRow {
@@ -157,7 +186,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let body: unknown = null;
     try {
       body = await res.json();
-      detail = (body as { detail?: string }).detail ?? detail;
+      const d = (body as { detail?: unknown }).detail;
+      if (typeof d === "string") detail = d;
+      else if (d && typeof d === "object") {
+        // Structured errors: { message, issues } (e.g. a run refused by validation).
+        detail = (d as { message?: string }).message ?? detail;
+        body = d;
+      }
     } catch {
       /* not JSON */
     }
@@ -169,6 +204,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const get = <T,>(path: string) => request<T>(path);
 const post = <T,>(path: string, body: unknown) =>
   request<T>(path, { method: "POST", body: JSON.stringify(body) });
+const put = <T,>(path: string, body: unknown) =>
+  request<T>(path, { method: "PUT", body: JSON.stringify(body) });
+const del = <T,>(path: string) => request<T>(path, { method: "DELETE" });
+const defPath = (id: string) => `/api/definitions/${encodeURIComponent(id)}`;
+
+export interface ScheduleIn {
+  cron: string;
+  timezone: string;
+  paused: boolean;
+  notify: string[];
+}
 
 export const api = {
   me: () => get<{ user: string }>("/api/me"),
@@ -179,8 +225,17 @@ export const api = {
       definition: Definition & { config: Record<string, unknown> };
       versions: VersionRow[];
       runs: RunRow[];
+      schedule: Schedule | null;
+      can_run: boolean;
       warnings: string[];
-    }>(`/api/definitions/${encodeURIComponent(id)}`),
+    }>(defPath(id)),
+  runNow: (id: string, body: { version?: number; request_key: string }) =>
+    post<{ run_id: string; version: number }>(`${defPath(id)}/runs`, body),
+  cancelRun: (runId: string) =>
+    post<{ run_id: string }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {}),
+  putSchedule: (id: string, body: ScheduleIn) =>
+    put<{ schedule: Schedule }>(`${defPath(id)}/schedule`, body),
+  deleteSchedule: (id: string) => del<{ schedule: null }>(`${defPath(id)}/schedule`),
   run: (runId: string) => get<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
   catalogs: () => get<{ items: string[] }>("/api/uc/catalogs"),
   schemas: (catalog: string) =>

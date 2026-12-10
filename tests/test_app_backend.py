@@ -88,14 +88,18 @@ VERSIONS = [
 def test_runs_link_by_version_id_then_hash():
     index = VersionIndex(VERSIONS)
     runs = [
-        {"run_id": "a", "config_version_id": "v2", "config_hash": "zzz"},
+        {"run_id": "a", "config_version_id": "v2", "config_hash": "h2"},
         {"run_id": "b", "config_version_id": "configs/x.json@h1", "config_hash": "h1"},
         {"run_id": "c", "config_version_id": "other", "config_hash": "unknown"},
+        # A borrowed id with other content links by its content, not by the id.
+        {"run_id": "d", "config_version_id": "v3", "config_hash": "h1"},
+        {"run_id": "e", "config_version_id": "v3", "config_hash": "zzz"},
     ]
     out = attach(runs, index)
     assert [(r["run_id"], r["definition_id"], r["version"]) for r in out] == [
         ("a", "d1", 2),
         ("b", "d1", 1),
+        ("d", "d1", 1),
     ]
 
 

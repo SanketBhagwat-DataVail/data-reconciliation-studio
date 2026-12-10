@@ -1,5 +1,8 @@
-import { api, type CheckRow, type RunRow, type VersionRow } from "./api";
+import { useState } from "react";
+import { api, type CheckRow, type Issue, type RunRow, type VersionRow } from "./api";
+import { SchedulePanel, apiErrorIssues, describeCron } from "./schedule";
 import {
+  ACTIVE_STATUSES,
   Empty,
   ErrorState,
   Link,
@@ -9,14 +12,57 @@ import {
   Warnings,
   duration,
   num,
+  useInterval,
   useLoad,
+  useMe,
   when,
 } from "./ui";
+import { IssueList } from "./wizard";
+
+const POLL_MS = 5000;
+
+/** Start a run; reports refusals (validation issues) to the caller. */
+function useRunNow(definitionId: string, onStarted: (runId: string) => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ message: string; issues: Issue[] | null } | null>(null);
+  async function start(version?: number) {
+    setBusy(true);
+    setError(null);
+    try {
+      // One key per click: a retried request can't start a second run.
+      const r = await api.runNow(definitionId, { version, request_key: crypto.randomUUID() });
+      onStarted(r.run_id);
+    } catch (e) {
+      setError({ message: e instanceof Error ? e.message : String(e), issues: apiErrorIssues(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, start };
+}
+
+function RunError({ error }: { error: { message: string; issues: Issue[] | null } | null }) {
+  if (!error) return null;
+  return (
+    <div className="state state-error" role="alert">
+      <strong>The run was not started.</strong>
+      <span>{error.message}</span>
+      {error.issues && <IssueList issues={error.issues} />}
+    </div>
+  );
+}
+
+function startedBy(r: RunRow) {
+  if (r.trigger === "schedule") return "Schedule";
+  return r.requested_by ?? "—";
+}
 
 // ---------- Definitions list ----------
 
 export function DefinitionsPage() {
-  const [load, retry] = useLoad(api.definitions, []);
+  const [load, retry, refresh] = useLoad(api.definitions, []);
+  const active = load.state === "ready" && load.data.definitions.some((d) => d.active_runs > 0);
+  useInterval(() => refresh(false), POLL_MS, active);
   return (
     <>
       <header className="page-head split">
@@ -49,6 +95,7 @@ export function DefinitionsPage() {
                   <th>Source → target</th>
                   <th>Last result</th>
                   <th>Last run</th>
+                  <th>Schedule</th>
                   <th className="num">Runs</th>
                 </tr>
               </thead>
@@ -68,13 +115,18 @@ export function DefinitionsPage() {
                       {d.latest_run && failedText(d.latest_run)}
                     </td>
                     <td>
-                      {d.latest_run ? (
+                      {d.latest_run?.has_results ? (
                         <Link to={`/runs/${d.latest_run.run_id}`}>
                           {when(d.latest_run.started_at)}
                         </Link>
                       ) : (
-                        "—"
+                        when(d.latest_run?.started_at)
                       )}
+                    </td>
+                    <td className="small">
+                      {d.schedule
+                        ? `${describeCron(d.schedule.cron, d.schedule.timezone)}${d.schedule.paused ? " · paused" : ""}`
+                        : "—"}
                     </td>
                     <td className="num">{d.run_count}</td>
                   </tr>
@@ -100,7 +152,20 @@ function failedText(r: RunRow) {
 // ---------- Definition + run history ----------
 
 export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?: number }) {
-  const [load, retry] = useLoad(() => api.definition(id), [id]);
+  const [load, retry, refresh] = useLoad(() => api.definition(id), [id]);
+  const me = useMe();
+  const [started, setStarted] = useState<string | null>(null);
+  const [notice] = useState(() => {
+    const n = sessionStorage.getItem("recon.notice");
+    sessionStorage.removeItem("recon.notice");
+    return n;
+  });
+  const run = useRunNow(id, (runId) => {
+    setStarted(runId);
+    refresh();
+  });
+  const active = load.state === "ready" && load.data.runs.some((r) => r.active);
+  useInterval(() => refresh(false), POLL_MS, active);
   if (load.state === "loading") return <Loading />;
   if (load.state === "error")
     return load.status === 404 ? (
@@ -111,7 +176,7 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
     ) : (
       <ErrorState message={load.message} retry={retry} />
     );
-  const { definition: d, versions, runs, warnings } = load.data;
+  const { definition: d, versions, runs, schedule, can_run, warnings } = load.data;
   return (
     <>
       <nav className="crumbs">
@@ -122,10 +187,24 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
           <h1>{d.name}</h1>
           {d.description && <p className="sub">{d.description}</p>}
         </div>
-        <a className="btn" href={`#/definitions/${d.definition_id}/edit`}>
-          Edit configuration
-        </a>
+        <div className="actions">
+          {can_run && (
+            <button className="btn primary" disabled={run.busy} onClick={() => run.start()}>
+              {run.busy ? "Checking…" : "Run now"}
+            </button>
+          )}
+          <a className="btn" href={`#/definitions/${d.definition_id}/edit`}>
+            Edit configuration
+          </a>
+        </div>
       </header>
+      <RunError error={run.error} />
+      {started && (
+        <p className="notice" role="status">
+          Run {started} started with v{d.version}. Its status updates below.
+        </p>
+      )}
+      {notice && <p className="notice warn-notice">{notice}</p>}
       {savedVersion !== undefined && (
         <p className="notice" role="status">
           {savedVersion > 0
@@ -159,8 +238,20 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
         </div>
       </dl>
 
+      {can_run && (
+        <>
+          <h2>Schedule</h2>
+          <SchedulePanel
+            definitionId={d.definition_id}
+            schedule={schedule}
+            latestVersion={d.version}
+            user={me}
+            onChange={() => refresh()}
+          />
+        </>
+      )}
+
       <h2>Run history</h2>
-      <p className="sub">Running from the app comes in the next release.</p>
       {runs.length === 0 ? (
         <Empty title="No runs yet" />
       ) : (
@@ -175,23 +266,34 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
               <th className="num">Target rows</th>
               <th>Duration</th>
               <th>Version</th>
+              <th>Started by</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
             {runs.map((r) => (
               <tr key={r.run_id}>
                 <td>
-                  <Link to={`/runs/${r.run_id}`}>{when(r.started_at)}</Link>
+                  {r.has_results ? (
+                    <Link to={`/runs/${r.run_id}`}>{when(r.started_at)}</Link>
+                  ) : (
+                    when(r.started_at)
+                  )}
                 </td>
                 <td>
                   <StatusBadge status={r.status} />
+                  {!r.has_results && r.error_message && (
+                    <div className="hint">{r.error_message}</div>
+                  )}
                 </td>
                 <td>{r.checks_total ? `${r.checks_total - (r.checks_failed ?? 0)} / ${r.checks_total} pass` : "—"}</td>
                 <td>{r.engine ?? "—"}</td>
                 <td className="num">{num(r.source_rows)}</td>
                 <td className="num">{num(r.target_rows)}</td>
-                <td>{duration(r.started_at, r.ended_at)}</td>
-                <td>v{r.version}</td>
+                <td>{r.active ? "…" : duration(r.started_at, r.ended_at)}</td>
+                <td>{r.version ? `v${r.version}` : "—"}</td>
+                <td className="small">{startedBy(r)}</td>
+                <td>{r.active && <CancelButton runId={r.run_id} onDone={() => refresh()} />}</td>
               </tr>
             ))}
           </tbody>
@@ -199,6 +301,30 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
       )}
       <Versions versions={versions} />
     </>
+  );
+}
+
+function CancelButton({ runId, onDone }: { runId: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className="btn small"
+      disabled={busy}
+      onClick={async () => {
+        if (!window.confirm(`Cancel run ${runId}?`)) return;
+        setBusy(true);
+        try {
+          await api.cancelRun(runId);
+        } catch (e) {
+          window.alert(e instanceof Error ? e.message : String(e));
+        } finally {
+          setBusy(false);
+          onDone();
+        }
+      }}
+    >
+      {busy ? "Cancelling…" : "Cancel"}
+    </button>
   );
 }
 
@@ -288,7 +414,14 @@ function noteText(c: CheckRow): string {
 }
 
 export function RunPage({ runId }: { runId: string }) {
-  const [load, retry] = useLoad(() => api.run(runId), [runId]);
+  const [load, retry, refresh] = useLoad(() => api.run(runId), [runId]);
+  const defId = load.state === "ready" ? load.data.definition.definition_id : "";
+  const again = useRunNow(defId, () => {
+    window.location.hash = `#/definitions/${defId}`;
+  });
+  const active =
+    load.state === "ready" && (load.data.run.active || ACTIVE_STATUSES.has(load.data.run.status));
+  useInterval(() => refresh(false), POLL_MS, active);
   if (load.state === "loading") return <Loading label="Loading run results" />;
   if (load.state === "error")
     return load.status === 404 ? (
@@ -310,14 +443,41 @@ export function RunPage({ runId }: { runId: string }) {
         <Link to="/">Reconciliations</Link> /{" "}
         <Link to={`/definitions/${d.definition_id}`}>{d.name}</Link> / Run {run.run_id}
       </nav>
-      <header className="page-head row">
-        <h1>
-          Run {run.run_id} <StatusBadge status={run.status} />
-        </h1>
-        <p className="sub">
-          {when(run.started_at)} · {duration(run.started_at, run.ended_at)} · config v{run.version}
-        </p>
+      <header className="page-head split">
+        <div>
+          <h1>
+            Run {run.run_id} <StatusBadge status={run.status} />
+          </h1>
+          <p className="sub">
+            {when(run.started_at)} · {active ? "running" : duration(run.started_at, run.ended_at)}{" "}
+            · config v{run.version}
+            {run.trigger === "schedule"
+              ? " · started by the schedule"
+              : run.requested_by
+                ? ` · started by ${run.requested_by}`
+                : ""}
+          </p>
+        </div>
+        <div className="actions">
+          {run.active && <CancelButton runId={run.run_id} onDone={() => refresh()} />}
+          {!active && run.status !== "PASSED" && (
+            <button
+              className="btn"
+              disabled={again.busy}
+              onClick={() => again.start(run.version ?? undefined)}
+              title={`Runs config v${run.version} again`}
+            >
+              {again.busy ? "Checking…" : "Run again"}
+            </button>
+          )}
+        </div>
       </header>
+      <RunError error={again.error} />
+      {active && (
+        <p className="notice" role="status">
+          This run is still going; the page updates by itself.
+        </p>
+      )}
       <Warnings items={warnings} />
       {run.error_message && (
         <div className="state state-error">

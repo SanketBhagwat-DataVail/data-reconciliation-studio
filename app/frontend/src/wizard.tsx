@@ -726,6 +726,7 @@ function ReviewStep(props: {
     setSaveError(null);
     try {
       const r = await api.save(config, definitionId);
+      if (r.schedule_warning) sessionStorage.setItem("recon.notice", r.schedule_warning);
       window.location.hash = `#/definitions/${r.definition_id}?saved=${r.created ? r.version : 0}`;
     } catch (e) {
       const body = e instanceof ApiError ? (e.body as ValidationReport | null) : null;
@@ -818,7 +819,7 @@ function ReviewStep(props: {
 
 const SEVERITY_LABEL = { error: "Error", warning: "Warning", info: "Note" };
 
-function IssueList({ issues }: { issues: Issue[] }) {
+export function IssueList({ issues }: { issues: Issue[] }) {
   if (!issues.length) return <p className="ok-text">No problems found.</p>;
   const order = { error: 0, warning: 1, info: 2 };
   return (

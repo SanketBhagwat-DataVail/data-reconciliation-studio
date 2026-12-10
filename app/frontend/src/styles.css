@@ -225,3 +225,15 @@ table.grid.compact th, table.grid.compact td { padding: 6px 10px; vertical-align
 
 /* SQL must read literally: no "<>" or ">=" ligatures. */
 .mono, pre, code { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }
+
+/* ---------- M5: run now, schedules ---------- */
+.actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.panel { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 16px; background: var(--panel); }
+.panel p { margin: 0 0 10px; }
+.panel.form { display: grid; gap: 12px; max-width: 520px; }
+.panel.form label { display: grid; gap: 4px; font-weight: 500; }
+.panel.form input, .panel.form select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; }
+.panel.form .hint { font-weight: 400; }
+.facts.compact { margin: 0 0 10px; }
+.notice.warn-notice { color: var(--warn); background: var(--warn-bg); }
+.error-text { color: var(--bad); }
