@@ -22,7 +22,8 @@ DDL = {
         detail_complete BOOLEAN, started_at TIMESTAMP, ended_at TIMESTAMP""",
     "recon_check_result": """
         run_id STRING, check_name STRING, passed BOOLEAN, observed DOUBLE,
-        limit_value DOUBLE, unit STRING, details STRING, written_at TIMESTAMP""",
+        limit_value DOUBLE, unit STRING, details STRING, written_at TIMESTAMP,
+        verdict STRING, verdict_note STRING""",
     "recon_mismatch": """
         run_id STRING, mismatch_type STRING, key_json STRING, column_name STRING,
         source_value STRING, target_value STRING, is_sampled BOOLEAN,
@@ -30,6 +31,16 @@ DDL = {
 }
 
 MISMATCH_COLUMNS = ["mismatch_type", "key_json", "column_name", "source_value", "target_value"]
+
+
+def ddl_columns(ddl: str) -> list[tuple[str, str]]:
+    """(name, type) pairs of a DDL column list (no nested commas in our DDL)."""
+    return [tuple(c.split(None, 1)) for c in (x.strip() for x in ddl.split(",")) if c]
+
+
+def missing_columns(ddl: str, existing: list[str]) -> list[tuple[str, str]]:
+    have = {c.lower() for c in existing}
+    return [(n, t) for n, t in ddl_columns(ddl) if n.lower() not in have]
 
 
 def now() -> datetime:
@@ -74,6 +85,11 @@ class ResultStore:
         )
         for name, cols in DDL.items():
             self.spark.sql(f"CREATE TABLE IF NOT EXISTS {self.table(name)} ({cols})")
+            # Columns added in later releases (e.g. verdicts) reach existing tables here.
+            add = missing_columns(cols, self.spark.table(self.table(name)).columns)
+            if add:
+                spec = ", ".join(f"`{n}` {t}" for n, t in add)
+                self.spark.sql(f"ALTER TABLE {self.table(name)} ADD COLUMNS ({spec})")
 
     def _delete(self, name: str, run_id: str) -> None:
         self.spark.sql(
@@ -108,7 +124,10 @@ class ResultStore:
             "append"
         ).saveAsTable(self.table("recon_run_summary"))
 
-    def write_checks(self, run_id: str, checks: list[CheckResult]) -> None:
+    def write_checks(
+        self, run_id: str, checks: list[CheckResult], verdicts: list[tuple[str, str | None]]
+    ) -> None:
+        """`verdicts`: (verdict, note) per check, in the same order (recon_engine.verdicts)."""
         self._delete("recon_check_result", run_id)
         ts = now()
         rows = [
@@ -121,8 +140,10 @@ class ResultStore:
                 c.unit,
                 json.dumps(c.details, default=str),
                 ts,
+                v,
+                note,
             )
-            for c in checks
+            for c, (v, note) in zip(checks, verdicts, strict=True)
         ]
         if rows:
             self.spark.createDataFrame(rows, DDL["recon_check_result"]).write.mode(

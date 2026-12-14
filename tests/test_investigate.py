@@ -1,0 +1,141 @@
+import csv
+import io
+
+import pytest
+
+from app.backend import investigate as inv
+
+CHECKS = [
+    {"check_name": "missing_in_target", "observed": 100.0, "details": {"pct": 0.1}},
+    {"check_name": "missing_in_source", "observed": 40.0, "details": {"pct": 0.04}},
+    {"check_name": "duplicate_keys_source", "observed": 3.0, "details": {"surplus_rows": 3}},
+    {
+        "check_name": "column:amount",
+        "observed": 250.0,
+        "details": {"pct": 0.25, "counted_from_sample": False},
+    },
+    {
+        "check_name": "column:status",
+        "observed": 30.0,
+        "details": {"pct": 0.03, "counted_from_sample": False},
+    },
+]
+
+
+def stored(t, c, n):
+    return {"mismatch_type": t, "column_name": c, "rows": n}
+
+
+def test_groups_complete_and_sampled():
+    g = inv.groups(
+        [
+            stored("value_mismatch", "status", 30),
+            stored("value_mismatch", "amount", 100),  # capped
+            stored("missing_in_target", None, 100),
+            stored("missing_in_source", None, 40),
+            stored("duplicate_key_source", None, 3),
+        ],
+        CHECKS,
+    )
+    by = {(x["mismatch_type"], x["column_name"]): x for x in g}
+    assert by[("value_mismatch", "amount")]["total"] == 250
+    assert by[("value_mismatch", "amount")]["complete"] is False
+    assert by[("value_mismatch", "status")]["complete"] is True
+    assert by[("missing_in_target", None)]["total"] == 100
+    assert by[("duplicate_key_source", None)]["complete"] is True
+    # Largest full count first.
+    assert g[0]["column_name"] == "amount"
+
+    hot = inv.hotspots(g)
+    assert [h["column_name"] for h in hot] == ["amount", "status"]
+    assert hot[0]["pct"] == 0.25
+
+
+def test_groups_lower_bound_from_lakebridge_sample():
+    checks = [
+        {
+            "check_name": "column:amount",
+            "observed": 10.0,
+            "details": {"pct": 0.01, "counted_from_sample": True},
+        }
+    ]
+    (g,) = inv.groups([stored("value_mismatch", "amount", 10)], checks)
+    assert g["total_is_lower_bound"] is True
+    assert g["complete"] is False
+
+
+def test_groups_unknown_total():
+    (g,) = inv.groups([stored("value_mismatch", "ghost", 5)], [])
+    assert g["total"] is None and g["complete"] is None
+
+
+def test_detail_note():
+    assert inv.detail_note("datacompy", True, 10_000).startswith("Complete")
+    assert "10,000" in inv.detail_note("datacompy", False, 10_000)
+    assert "lower bounds" in inv.detail_note("lakebridge", False, 5)
+    assert inv.detail_note(None, None, None).startswith("Unknown")
+
+
+def test_where_clause():
+    where, params = inv.where_clause(None, None, None)
+    assert where == "run_id = :run_id" and params == {}
+    where, params = inv.where_clause("value_mismatch", "amount", "  42 ")
+    assert ":mismatch_type" in where and ":column_name" in where and ":key" in where
+    assert params == {"mismatch_type": "value_mismatch", "column_name": "amount", "key": "42"}
+    # Values never reach the SQL text.
+    where, _ = inv.where_clause(None, "x' OR 1=1 --", "' OR 1=1 --")
+    assert "OR 1=1" not in where
+    with pytest.raises(inv.FilterError):
+        inv.where_clause("drop table", None, None)
+    with pytest.raises(inv.FilterError):
+        inv.where_clause(None, None, "k" * (inv.KEY_MAX + 1))
+
+
+def test_page_sql_bounds():
+    sql = inv.page_sql("`c`.`s`.`recon_mismatch`", "run_id = :run_id", 50, 100)
+    assert sql.endswith("LIMIT 50 OFFSET 100")
+    with pytest.raises(inv.FilterError):
+        inv.page_sql("t", "w", 0, 0)
+    with pytest.raises(inv.FilterError):
+        inv.page_sql("t", "w", 10, -1)
+
+
+def test_csv_export_guards_formulas():
+    rows = [
+        {
+            "mismatch_type": "value_mismatch",
+            "column_name": "amount",
+            "key_json": '{"order_id":"1"}',
+            "source_value": '=HYPERLINK("x")',
+            "target_value": "-5",
+            "is_sampled": True,
+        },
+        {
+            "mismatch_type": "missing_in_target",
+            "column_name": None,
+            "key_json": '{"order_id":"2"}',
+            "source_value": '{"order_id":"2","email":"ab12"}',
+            "target_value": None,
+            "is_sampled": False,
+        },
+    ]
+    text = "".join(inv.csv_chunks("77", iter([rows[:1], rows[1:]])))
+    out = list(csv.reader(io.StringIO(text)))
+    assert out[0] == inv.EXPORT_COLUMNS
+    assert out[1][4] == '\'=HYPERLINK("x")'
+    assert out[1][5] == "-5"  # numbers stay numbers
+    assert inv.csv_cell("-1+cmd") == "'-1+cmd"
+    assert inv.csv_cell("@SUM(A1)") == "'@SUM(A1)"
+    assert out[1][6] == "true"
+    assert out[2][2] == "" and out[2][5] == ""
+    assert out[2][4] == '{"order_id":"2","email":"ab12"}'
+
+
+def test_overall_complete():
+    done = {"complete": True}
+    part = {"complete": False}
+    assert inv.overall_complete(False, [done]) is False  # the run's flag wins
+    assert inv.overall_complete(None, [done, done]) is True  # e.g. stopped at the key gate
+    assert inv.overall_complete(None, [done, part]) is False
+    assert inv.overall_complete(None, [done, {"complete": None}]) is None
+    assert inv.overall_complete(None, []) is None

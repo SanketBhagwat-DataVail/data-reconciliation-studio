@@ -1,189 +1,394 @@
 # Data Reconciliation Studio — Final Plan
 
-*A Databricks Apps accelerator for migration and ongoing data validation. Status: proposal, December 2026.*
+*A Databricks Apps accelerator for migration and ongoing data validation. Updated 2026-12-14 with Phase 0 spike results ([spike/FINDINGS.md](spike/FINDINGS.md)) and MVP progress ([EXECUTION_PLAN.md](EXECUTION_PLAN.md)).*
 
-## 1. Positioning
+## At a glance
 
-We will **not** build a new comparison engine. Databricks Labs **Lakebridge Reconcile** and Capital One **DataComPy** already cover most comparison logic. Our product is the layer around them: a **reconciliation operations app** where people configure checks without code, run and schedule them, investigate mismatches, assign and resolve exceptions, and produce client-ready validation reports.
+**What:** a no-code app on Databricks that proves two copies of data agree. It reports what differs, where, and by how much, then tracks each difference until it is fixed or accepted.
 
-Target users: migration QA teams, business analysts, and client stakeholders who will not touch notebooks, CLI commands or JSON config files.
+**For whom:** migration QA teams, business analysts and client stakeholders. No notebooks, SQL, CLI or JSON.
 
-## 2. Verified baseline (docs checked December 2026)
+**How it works, in five steps:**
+1. **Pick two sides**: any source and any target (database, lakehouse table, file, or a Power BI model).
+2. **Pick what to check**: row counts, columns, values, totals, or business measures.
+3. **Run**: now or on a schedule. Data is compared **where it lives**; nothing is copied just to compare.
+4. **Read the verdict**: each check says Passed, Failed, Couldn't compare, or Passed with limits, in plain words.
+5. **Investigate and export**: open the differences, search by key, download them, and hand over the evidence for sign-off.
 
-### Lakebridge Reconcile (default engine)
+**Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
-| Capability | Status | Notes |
-|---|---|---|
-| Sources | ✅ | Oracle, Snowflake, SQL Server/Synapse, Redshift, Teradata, BigQuery, Databricks |
-| Target | Databricks only | Databricks → Databricks (Silver vs Gold) works |
-| `schema` report | ✅ | Column names and types |
-| `row` report | ✅ | Row hash with no key needed; reports only missing rows on each side |
-| `data` report | ✅ | Join on keys; mismatches per column; missing rows on each side |
-| `all` report | ✅ | `data` + `schema` |
-| Aggregates | ✅ | Separate config block: MIN/MAX/COUNT/SUM/AVG/MEDIAN/STDDEV…, with `group_by_columns` |
-| Thresholds | ✅ | Per column (± %, numeric/temporal) and per table (mismatch model) |
-| Filters, transformations, column mapping | ✅ | Raw dialect SQL; **not validated** by Lakebridge |
-| JDBC partitioning, sampling | ✅ | |
-| Execution | ✅ | CLI, deployed Job (serverless by default), Python API (`TriggerReconService.trigger_recon`) |
-| Results + dashboard | ✅ | Metadata in `lakebridge.reconcile`, AI/BI dashboard, `recon_id` per run |
+**Done:** the Databricks-to-Databricks MVP is built and verified (M1–M7).
+**Next:** the SQL Server spike (waiting on an instance), then Phase 2a, Power BI measure checks.
 
-**Lakebridge limits that shape this plan:**
-1. **No case-insensitive or collation-aware comparison**, and column names are lowercased. This matters for SQL Server sources, where collations are usually case-insensitive and ignore trailing spaces.
-2. **Mismatch detail is sampled, not complete:** at most **400 rows** per bucket for non-Databricks sources and 50,000 for Databricks sources. Aggregates always sample 50 rows. Users cannot get a full exception file from it.
-3. Filters and transformations are unvalidated SQL strings.
-4. Auto-configure is experimental and does not infer keys, thresholds or transformations.
-5. It needs Unity Catalog connections with the `remote_query` preview enabled. Classic clusters need DBR 17.3+.
-6. The output table schemas are not documented in the pages we read.
-7. It is a Databricks Labs project. Confirm the support position before committing it to a client.
+## 1. Status
 
-### DataComPy 1.x (secondary engine)
-
-| Capability | Status |
+| Area | Status |
 |---|---|
-| Backends: pandas, Polars, Spark (classic **and Spark Connect**), Snowflake/Snowpark | ✅ |
-| `ignore_case`, `ignore_spaces` (string and join columns) | ✅ |
-| `abs_tol` / `rel_tol`, **per column** through a dict | ✅ |
-| Null-safe join; duplicate join keys handled with a generated ID inside each key group | ✅ |
-| Structured report: `build_report_data()` → `ReportData.to_dict()` (JSON-serializable), HTML output | ✅ |
-| Databricks serverless | ✅ with `cache_intermediates=False` |
-| Connectors, history, scheduling, UI | ❌ it is a library only |
+| Phase 0 spike, Databricks → Databricks | **Go (provisional).** Both engines correct against the seeded differences at 10M rows |
+| Phase 0 spike, SQL Server source (S2, S3 source side, S6) | ⏳ Blocked: waiting for a SQL Server instance from the team |
+| Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
+| MVP M1–M7 | ✅ Built and verified in dev. Committed on branches `m3-app-skeleton` … `m7-hardening`, not yet merged to `main`; `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
+| Power BI connector (Phase 2a, PB0–PB6) | **Feasibility checked** (EXECUTION_PLAN §4a): can be implemented for models without RLS. Models with RLS depend on proving XMLA from serverless. The trial capacity, app registration, secrets and serverless egress are verified |
+| Azure subscription | **None on the DatavailDEV account.** Blocks an F SKU after the trial ends (about 2027-02-12) and Azure SQL for S2/S6 |
 
-**Key finding:** DataComPy fills Lakebridge limits 1 and 2. It does case- and space-insensitive comparison and returns complete mismatch output. The two engines complement each other, so this is more than a fallback.
+## 2. Positioning (unchanged, now confirmed by the spike)
 
-### Corrections to the draft assessment
-- The capability table should list **aggregates** (supported through config). The draft omits them.
-- The table should state limits 1 and 2 explicitly. They directly affect two features we plan to sell: SQL Server fidelity and full exception download.
-- "Interactive mismatch investigation" built on Lakebridge output is limited by the sampling caps. Drill-down covers samples, not full sets, unless the DataComPy path is used.
-- The DataComPy claims (Spark Connect, JSON and HTML reports) are confirmed.
+We do **not** build a comparison engine. Lakebridge Reconcile and DataComPy are both correct and fast enough. Our product is the **reconciliation operations layer** around them: no-code configuration, validation, versioning, runs and schedules, investigation, exceptions, and client-ready reports.
 
-## 3. What we build
+Target users: migration QA teams, business analysts and client stakeholders who will not use notebooks, the CLI or JSON files.
 
-| # | Capability | Engine dependency |
+**Any source to any target, end to end (decided).** The goal is to compare data between **any two points** in the data path: databases, files, lakehouse layers, and BI semantic models such as Qlik, Power BI or Tableau. One solution covers the whole chain:
+
+```
+Source DB / file / app  →  Lakehouse (Bronze → Silver → Gold)  →  Semantic model  →  Report
+        └──────────── any pair can be reconciled ────────────┘
+```
+
+Examples:
+- SQL Server → Databricks Silver
+- Databricks Gold → Power BI semantic model
+- Legacy QlikView app → new Power BI model
+- An Excel file of finance totals → Databricks Gold
+
+Today the engines read only Oracle, SQL Server/Synapse, Snowflake, Redshift, Teradata, BigQuery and Databricks, and Lakebridge needs Databricks as the target. Everything else, **on either side**, is read in place by an intake connector at run time; nothing is copied just to compare (§5).
+
+**Semantic models are the consumption layer, not source data (decided).** A semantic model is built from the lakehouse or warehouse and adds business logic (measures, relationships, calendars). It holds aggregated business numbers, not rows, so it is never treated as a system of record. We still include it as a comparison point, because client sign-off happens on report numbers, and model logic is where errors hide when the data underneath is correct.
+
+| Role of the semantic model | When |
+|---|---|
+| **Target** (most common) | Gold → Power BI model: "the model reports what the lakehouse holds" |
+| **Source (reference)** | Only in BI-to-BI migrations, where the old model is the agreed reference, e.g. QlikView (old) → Power BI (new) |
+| **Not used** | Engagements that only move data (database → lakehouse) |
+
+Rules:
+- **Measure checks complement row checks; they never replace them.** A matching aggregate does not prove every row is right. Full end-to-end validation needs both: row checks from source to Gold, then measure checks from Gold to the model.
+- **Label it as what it is.** The wizard, results and client reports call these "Measure check (consumption layer)", never "source data" or "target data", so a matching measure is not read as proof that the data is correct.
+
+### How a user runs a check (the user journey)
+1. **New reconciliation**: choose the source and the target. The wizard lists only what the user can read.
+2. **Columns and keys**: matched automatically by name and type; the user confirms the key and any tolerances.
+3. **What to check**: plain choices only. The engine and storage are decided automatically:
+
+   | The user sees | What it decides internally |
+   |---|---|
+   | Row counts / Columns / Values row by row / Totals by group / Business measures | Which checks run |
+   | "Ignore differences in upper/lower case and spaces?" | `ignore_case` / `ignore_spaces`; routes to DataComPy when needed |
+   | "Do you need the full list of differences?" | DataComPy (complete) rather than a sampled list |
+   | "Store the values of differences?" (default: yes, masked) | No = keys only |
+   | "Keep evidence for sign-off?" | Fingerprints (§5) |
+   | Fail if more than …% differ | Pass/fail thresholds |
+
+   Full snapshots are not a wizard option; an admin enables them (§5).
+4. **Validate and save**: problems are shown in plain words before anything runs. Saving creates a new version.
+5. **Run now or schedule**: live status; email when a scheduled check fails.
+6. **Read the verdict**: one line per check, in one of four states:
+
+   | Verdict | Meaning |
+   |---|---|
+   | **Passed** | Compared fully; within the thresholds |
+   | **Failed** | Differences above the thresholds; counts and examples shown |
+   | **Couldn't compare** | Stopped, with the reason (e.g. "12 duplicate keys in the source", "column missing in the target") |
+   | **Passed with limits** | Within the thresholds, but the comparison had a stated limit, e.g. "detail is a sample", "trailing spaces not compared" |
+
+   Each check also shows **what was compared**, for example "orders, 10,010,000 vs 9,995,000 rows, key `order_id`, read 09:14 / 09:14 UTC, Delta version 42".
+7. **Investigate and export**: biggest differences first (column hotspots), search by key, download a CSV. Later: assign, resolve, and the client sign-off report.
+
+## 3. Engines: what we tested, not just what the docs say
+
+Tested on 10M rows on serverless, with every seeded difference listed in a manifest.
+
+| | Lakebridge 0.17.0 | DataComPy 1.3.0 |
 |---|---|---|
-| 1 | **No-code configuration wizard:** pick source and target from Unity Catalog, auto-suggest keys and column mapping, choose checks, set tolerances and pass/fail thresholds | Generates the Lakebridge config / DataComPy parameters |
-| 2 | **Config validation before run:** table access, column compatibility, key uniqueness, and SQL validation of filters and transformations | Ours |
-| 3 | **Versioned configs:** every run is tied to the config version it used | Ours |
-| 4 | **Run orchestration and monitoring:** run now, run status, retries | Databricks Jobs |
-| 5 | **Scheduling and notifications** | Job schedules and notifications; Teams via webhook |
-| 6 | **Unified results model:** one summary/mismatch schema whatever engine ran | Adapter per engine |
-| 7 | **Investigation UI:** filter, key search, column hotspots, run-to-run comparison, trends | Ours |
-| 8 | **Exception management:** assign, comment, resolve, accept as known difference | Ours |
-| 9 | **Client-ready validation report** (PDF/HTML) with snapshot versions and sign-off | Ours, plus the DataComPy HTML where it helps |
-| 10 | **AI investigation:** Genie space over the results first, then an LLM narrative that separates verified facts from hypotheses | Ours |
+| Accuracy against the manifest | Correct except for the gaps below | 16 of 16 checks |
+| Wall-clock time per comparison | ~60 s | ~60–100 s |
+| Case-insensitive comparison | ❌ | ✅ `ignore_case` |
+| Trailing spaces | **Always ignored**, not configurable, not documented | Configurable (`ignore_spaces`) |
+| Duplicate keys | **Silent** | Inflate the unique-row counts; only a `has_duplicates` flag |
+| Column only in the target | `schema` report misses it; `data` report **crashes** | Ignored in the compare, listed in the summary |
+| Mismatch detail | Sampled (up to 50k for Databricks sources, up to 400 for external sources) | Complete (`all_mismatch()`) |
+| Aggregates | Built in | None (we use our own SQL) |
+| External sources | UC connection; hashing pushed down to the source | Lakehouse Federation (reads the compared columns into memory, nothing stored) or an existing copy |
+| Thresholds | Rows within the threshold pass; rows that breach it move to `threshold_mismatch` | Per-column `abs_tol` / `rel_tol` |
+| Support / licence | Databricks Labs: **no SLA**, custom Databricks License (liability capped at $1,000), a release about every 24 days, config and output changes within the last year | Open source library (Apache-2.0, to be confirmed) |
 
-We do **not** rebuild the hashing, joining, schema diff or source connectors.
+**Conclusion:** both engines stay in the product, and **the user never chooses between them**. Lakebridge suits external sources where pushing the hashing down to the source matters and a sampled list of differences is enough. DataComPy is the engine for fidelity (case and spaces), for complete exception files and for anything a connector reads. It is also the exit path if Lakebridge changes or stalls.
 
-## 4. Architecture
+**Lakebridge's limits are never hidden from the user.** Any check that ran on Lakebridge ends at best as "Passed with limits: trailing spaces not compared". If the list of differences is sampled, the verdict says "detail is a sample", and counts per column show as "at least N"; the total mismatch count is exact and is the headline number.
 
-```
-Databricks App (FastAPI + React)
-   │  user auth (on-behalf-of-user) for catalog browsing & validation
-   ▼
-Lakebase Postgres ── configs, config_versions, runs, exceptions, assignments, audit
-   │
-   ▼ submit run (config_version_id, engine)
-Databricks Job "recon-runner" (serverless)
-   ├─ engine = lakebridge → build Lakebridge config → TriggerReconService
-   ├─ engine = datacompy  → load DataFrames → SparkSQLCompare → ReportData.to_dict()
-   └─ adapter → normalized Delta results
-   ▼
-Delta (Unity Catalog): recon_run_summary, recon_check_result, recon_mismatch (masked), recon_snapshot
-   │
-   ├─ App results / investigation screens (SQL warehouse)
-   ├─ Genie space for natural-language questions
-   └─ Lakebridge AI/BI dashboard (kept as a secondary view)
-```
+## 4. Design decisions the spike forced
 
-**Engine routing rule (default Lakebridge):**
+These are now built into the runner (`jobs/recon_runner.py`), so neither engine's quirks reach the user.
+
+1. **Our own column-set diff runs first, in both directions.** Lakebridge's `schema` report misses target-only columns. The runner compares on the **common column set** only and reports extra columns as schema findings.
+2. **Duplicate-key gate before any engine.** Neither engine reports duplicates correctly, so the runner counts duplicate keys first. **If any are found, the row-by-row check ends as "Couldn't compare: N duplicate keys in the source/target"** and lists them; it never compares rows by key, because the counts would be wrong. Row counts, columns and totals by group still run.
+3. **Aggregates run in our own Spark SQL,** so they work the same way with either engine.
+4. **Routing rule:** when space fidelity matters, use DataComPy, because Lakebridge always trims.
+5. **The adapter is mandatory.** The UI and results never read Lakebridge tables. Each engine's adapter writes the same normalized rows (verified: identical output for the same difference). Lakebridge's `threshold_mismatch` and `mismatch` rows are added together to give the failing rows. `max_diff` is treated as numeric only.
+6. **Idempotent runs:** results are keyed by `run_id`, and serverless auto-retry is disabled (`disable_auto_optimization: true`). Without that, one failed run was written twice and one threshold failure ran the comparison a second time.
+7. **The config travels inline, compact and zlib-compressed.** The Jobs API rejects job parameters over 10,000 characters in total; this limit is undocumented. A 60-column config with transformations stays under 5,000 characters.
+8. **The Lakebridge version is pinned (`==0.17.0`).** Every upgrade reruns the spike jobs as regression tests against the seed manifest, and an output-schema contract test fails the build on drift.
+
+### Engine routing rule (final)
+
+Applied automatically from the user's answers in the wizard; the engine is never a user choice.
 
 | Situation | Engine |
 |---|---|
-| External source (SQL Server, Oracle, Snowflake…), case-sensitive data, sampled detail is enough | Lakebridge |
-| Case- or space-insensitive comparison needed (typical for SQL Server) | DataComPy on a staged or federated read, or Lakebridge with `lower(trim())` transformations |
+| External database source, sampled detail is enough, exact trailing spaces not required | Lakebridge (verdict at best "Passed with limits: trailing spaces not compared") |
+| **SQL Server source** | **Open, decided by spike S6.** SQL Server is usually case-insensitive and Lakebridge cannot ignore case, so it would report false failures. The expected outcome is DataComPy through Lakehouse Federation with `ignore_case` |
+| Case- or space-sensitive fidelity matters | DataComPy |
 | Full exception file required | DataComPy |
-| Databricks → Databricks | Either; DataComPy for full detail |
-| Schema-only or no-key (row-hash) checks | Lakebridge |
-| Large tables | Aggregates by partition first (Lakebridge `group_by`), then row-level checks on failing partitions only |
+| Databricks → Databricks | Either (DataComPy for full detail) |
+| Aggregates, schema diff, duplicate gate | Runner (engine-independent) |
+| Large tables | Aggregates by partition first, then row-level checks only on the failing partitions |
+| Either side read by a connector (file, app, semantic model) | DataComPy (it compares in-memory DataFrames; Lakebridge needs tables) |
+| Measure check (semantic model on either side) | DataComPy on the two in-memory measure grids, with the dimensions as the key |
 
-**Why Lakebase for app state:** config CRUD, status updates, assignments and audit are OLTP workloads, and Delta through a SQL warehouse is slow and handles concurrent writes poorly. High-volume results stay in Delta.
+## 5. Architecture (as built)
 
-## 5. Engineering rules
+```
+Databricks App "recon-studio" (FastAPI + React/Vite, served by FastAPI)
+   │  user authorization (scope: sql) → Statement Execution API as the user
+   │  access rule: show a definition/run only if the user can SELECT both tables (fails closed)
+   ▼
+Lakebase project "recon-studio", schema "recon"
+   definition · config_version (append-only, trigger-enforced) · schedule · audit_event (append-only)
+   │
+   ▼  Run now / schedule → job "recon-runner" (serverless) with the config inline
+Runner: config → column-set diff → Delta versions → row counts → duplicate gate
+        → aggregates → route → Lakebridge | DataComPy → adapter → thresholds
+   ▼
+Delta sandbox.recon_results: recon_run_summary · recon_check_result · recon_mismatch (masked)
+   (Lakebridge's own metadata: sandbox.recon_lakebridge, raw values, runner-only)
+```
 
-- **Duplicate-key check is a gate** before any key-based comparison. Report duplicates as a finding; never let them silently inflate counts.
-- **Reproducibility:** each run records the Delta table version and the source snapshot time or watermark.
-- **Pass/fail:** explicit per check (mismatch rate ≤ X%, tolerance per column), stored in the config version.
-- **Cap stored mismatches** on the Lakebridge path, and record full counts. Store complete detail only when the DataComPy path is chosen and data policy allows it.
-- **Cross-system type mapping table** (SQL Server → Databricks) maintained in the repo: datetime precision, time zones, decimal scale, collation.
+### Any source, any target: compare in place (decided)
+**Principle: we compare data where it lives and store results, not data.** No copy of the source or target is written just to run a comparison.
+
+Each side, source **or** target, comes in through an **intake connector**. The connector reads the system at run time and hands the engine an in-memory Spark DataFrame, not a staged table. Adding a new system means adding a connector, not changing the engine.
+
+| System kind | How it is read (nothing persisted) | Examples |
+|---|---|---|
+| Database | Directly. **Lakebridge path:** row hashing is pushed down to the source over JDBC, so only hashes and keys travel. **DataComPy path:** Lakehouse Federation reads the compared columns into memory (more source load, nothing stored). Totals by group are pushed down where the federation connector supports it | Oracle, SQL Server, Snowflake, Teradata, BigQuery, Redshift, Databricks |
+| File in cloud storage | Read **where the file already is**, through a Unity Catalog volume or external location (S3, ADLS, GCS), with `spark.read` / `read_files` | CSV, Parquet, JSON; Excel and QlikView QVD parsed in memory (open-source Python readers) |
+| File in SharePoint / OneDrive | Unity Catalog cannot read these in place. Read through the Microsoft Graph API at run time, or uploaded by the user. **An uploaded file is the source itself** and follows the run's retention period | Finance Excel files, exports |
+| Application / API | **Small and medium data:** queried through its API at run time, page by page, into memory. **Large objects** (e.g. millions of Salesforce rows): not read live; use step 2 below and compare against the copy Lakeflow Connect has already ingested | Salesforce, ServiceNow |
+| **Semantic model / BI** | The **measure grid** (measures by dimensions) queried through the API at run time; grids are small (≤100k rows per page) and stay in memory | Power BI / Fabric semantic model (DAX through `executeQueries` or XMLA), Qlik Sense (Engine API hypercube), QlikView (QVD or export), Tableau (published data source API), Databricks metric views |
+
+**What is stored per run:**
+- **Always:** the run summary, counts per check, pass/fail, and **evidence instead of data**: the queries that were run (SQL/DAX), read timestamps, Delta table versions, the model's last refresh time, row counts and the identity used. The Databricks side stays reproducible through Delta time travel, without a copy.
+- **Mismatch records** (the exceptions themselves): keys, column names and differences, **masked**, capped and deleted after a retention period. A **"keys only"** option stores no values at all; investigation then fetches the current values from both sides on demand, with a clear note that they may have changed since the run.
+- **Lakebridge's own working data** (its metadata schema and volume) is cleaned up after the adapter reads it.
+
+**Storage escalation order (decided).** When comparing in place is not enough, go down this list and stop at the first step that works:
+
+| Step | What is stored | When |
+|---|---|---|
+| **1. Compare in place** (default) | Results and evidence only. The Databricks side is reproducible through Delta time travel | Always tried first |
+| **2. Reuse an existing copy** | Nothing new. Compare against a copy that already exists, usually the **Bronze** layer of the migration | The source is too large or fragile to read again, and the lakehouse already holds it |
+| **3. Fingerprints** | A **salted hash per row with its key**, plus counts and aggregates. **No business values** | Sign-off evidence ("exactly this was compared and it matched"); spotting drift after sign-off by re-hashing the source; lighter repeat runs on large sources (only hashes come back) |
+| **4. Full snapshot** (last resort) | A copy of the data | Only when steps 1–3 cannot meet the need: the client contract or regulator requires the actual data as evidence, or a source cannot be read the same way twice (an API with no point-in-time view) and value-level investigation is needed |
+
+**Guardrails for a full snapshot:**
+- switched on per definition, with a written reason;
+- approved by an admin role;
+- deleted automatically after a fixed period: **default 30 days** (user decision); a longer period needs the same admin approval and a reason;
+- masked columns stay masked;
+- stored in a restricted schema;
+- every access audited.
+
+The run evidence records which step was used.
+
+**Fingerprint rules:**
+- The salt is per definition, kept in the secret scope, so hashes cannot be matched across clients or guessed from known values.
+- Fingerprints follow the same retention and access rules as mismatch records.
+
+Data that exists only inside a BI app (for example a `.qvw` with no QVD output) still needs that tool's export or API, and the export is the source.
+
+**Trade-offs of comparing in place:**
+- **The live source is read every run.** Mitigated by push-down (hashes, aggregates), aggregates first, JDBC partitioning and off-peak schedules.
+- **Both sides are read at slightly different moments.** Mitigated by recording read timestamps and versions as evidence, and filtering both sides to the same business cutoff.
+- **Re-investigating an old run sees today's values for non-Delta sources.** That is acceptable for the "keys only" option, which says so. Fingerprints (step 3) show whether a row has changed since the run; a full snapshot (step 4) covers the rare cases where the old values themselves are required.
+
+### What can be compared at each layer
+Semantic models hold **business numbers** (measures sliced by dimensions), not raw rows, so they are compared at measure level only (§2, consumption layer). The comparison level depends on the pair:
+
+| Pair | Comparison level | Checks |
+|---|---|---|
+| Database ↔ lakehouse, lakehouse ↔ lakehouse, file ↔ table | Row level | Row count, schema, keys, values per column, duplicates, aggregates |
+| Lakehouse ↔ semantic model | **Measure level** | The same measure (for example Revenue by Month × Region) computed in Databricks SQL and queried from the model; compared with tolerances |
+| Semantic model ↔ semantic model (e.g. Qlik → Power BI migration) | **Measure level** | The same measure and dimension grid queried from both models |
+| Report ↔ model | Out of scope for now | Visual-level checks would need screenshot or export comparison |
+
+A **measure check** is a new check type in the wizard:
+- pick the measure on each side (a DAX measure, a Qlik expression, a SQL aggregate);
+- map the dimensions between the two sides;
+- set the grain (for example Month × Region);
+- set a tolerance.
+
+The runner queries both sides at that grain at run time (DAX on the model, SQL on Databricks) into in-memory DataFrames; nothing is staged. DataComPy then compares them with the dimension columns as the key. This reuses the engine unchanged.
+
+**Correctness rules for measure checks:**
+- **Same moment on both sides.** An Import-mode model shows the data as of its **last refresh**. The Databricks side is therefore read at the **Delta version that was current at that refresh time** (time travel), not at "now". Both the refresh time and the Delta version are recorded. Without this rule, every load since the last refresh shows up as a false difference. For DirectQuery models, both sides are read at run time.
+- **Blank members are findings, not noise.** Facts that don't join to a dimension appear in the model as a "(Blank)" member. It is compared explicitly and labelled "unmatched in model", because it usually means a broken relationship or a missing dimension row.
+
+**Rule: compare unfiltered data (decided).** A measure check compares the source and target data as they are. It does not test filters or row-level security in the semantic model.
+- The DAX or Qlik query contains no filters other than those configured identically on both sides.
+- The query runs as the connector's **service principal** with a workspace role above Viewer, so RLS does not restrict what it sees. In Power BI, RLS applies only to the Viewer role.
+- The query, grain and identity are still recorded with each run as evidence.
+- **Measures with built-in logic** (time intelligence, currency conversion, calendar shifts) are compared at their **base measure** by default (decided). For example, compare `Sales Amount` rather than `Sales YTD`. Any exception, where the same logic is written on the Databricks side, is decided measure by measure during the pilot.
+
+**Changes from the original design:**
+- Run status lives in `recon_run_summary` (Delta), merged in the app with the live Jobs API state, and not in a Lakebase `runs` table.
+- `recon_snapshot` is folded into the summary as the source and target Delta versions.
+- Schedules are one job per definition, owned by the app, and they trigger `recon-runner` with `fail_on_breach=true`. The failure email comes from Jobs.
 
 ## 6. Security and governance
 
-- The app browses and validates as the **user**, so users cannot reconcile tables they cannot read.
-- Runs execute under an identity whose Unity Catalog grants are checked against the requesting user at submission time.
-- `recon_mismatch` lives in a governed schema with **column masks**. Sensitive columns are hashed or masked at write time, based on config flags.
-- No free-form custom SQL in v1. Filters and transformations are validated as single read-only expressions.
-- The AI layer receives counts, column names and masked samples only, never raw sensitive values.
-- Every config change, run and resolution is written to the audit table.
+| Rule | Status |
+|---|---|
+| Browse, validate and read results **as the user** | ✅ (M3/M4) |
+| Grant check at submission: both tables readable by the user, config re-validated | ✅ (M5) |
+| Expressions limited to the row: `select`, `read_files`, `secret`, `http_request`, `remote_query`, `ai_*` and reflection functions rejected; each one planned with `EXPLAIN` as the user | ✅ (M4) |
+| Masking at write; masked columns hashed in the CSV export; guard against formula injection | ✅ (M2/M6) |
+| Audit: config versions, runs, cancellations, refused runs and schedules, schedule changes, exports (reads: UC audit, as the user) | ✅ (M7 review) |
+| **`sandbox.recon_lakebridge` holds raw, unmasked values.** Restricted to the runner identity: `recon-setup` revokes every other direct grant. The catalog owner and catalog-wide grants still reach it; `strict_catalog_check` makes setup fail on them (on in prod) | ✅ (M7) |
+| Results readable by the account group `recon-studio-users`; stored values in `recon_mismatch` behind a column mask (`recon-studio-investigators` only, others see `[hidden]`); keys stay visible | ✅ (M7) |
+| No free-form custom SQL in v1; the AI layer only sees counts, column names and masked samples | Policy |
 
 ## 7. Phases
 
-### Phase 0 — Validation spike (2 weeks), go/no-go
-Validate on a realistic orders dataset (around 10M rows, SQL Server → Databricks, plus Silver → Gold):
+### Phase 0 — Spike
+- ✅ S1 seed data (10M rows, 8 kinds of difference plus duplicate keys and an extra target column)
+- ✅ S3/S4/S5 Lakebridge from a job, with its outputs mapped
+- ✅ S7 DataComPy on serverless
+- ✅ S9 support position
+- ⏳ S2/S3/S6: SQL Server source and collation cases
+- ✅ S8: about 1 DBU (under $0.55 list) per 10M-row comparison, either engine
+- **S10 final go/no-go:** after the SQL Server tests
 
-| Test | Pass criterion |
+### Phase 1 — MVP
+| Slice | Status |
 |---|---|
-| Lakebridge `all` + aggregates, SQL Server source | Results correct against the seeded differences |
-| Lakebridge triggered from a Job with app-generated config | No manual CLI steps |
-| Lakebridge output tables | Stable enough to map into the normalized schema |
-| Collation and trailing-space cases | Handled by transformations or routed to DataComPy |
-| DataComPy `SparkSQLCompare` on serverless | Correct, acceptable runtime, `to_dict()` maps to our schema |
-| Runtime and cost at 10M rows, both engines | Within the agreed budget |
-| Support position on Lakebridge | Acceptable for client delivery |
+| M1 Foundations: repo, DAB, CI, `ReconConfig` contract, DDL | ✅ |
+| M2 Runner job, both engines, normalized results | ✅ (Databricks sources) |
+| M3 App skeleton, read path, Lakebase, access rule | ✅ |
+| M4 Configuration wizard with validation as the user | ✅ |
+| M5 Run now, live status, cancel, schedules, failure email | ✅ (receipt of the email not yet verified) |
+| M6 Investigation (hotspots, key search, sampled vs complete labels), CSV export up to 100k rows | ✅ (committed on `m6-investigation`) |
+| M7 Hardening: lock down the Lakebridge schema, column masks, results grants, UI error states, `prod` target, runbook | ✅ (dev; `prod` validated, not deployed) |
+| SQL Server source end to end | After S2 |
+| Keyless row-hash checks (Lakebridge `row`) | Not started |
+| Archive a definition from the app | Not started |
 
-**Outcomes:**
-- **Go:** both engines pass, and we build the MVP as described.
-- **Lakebridge fails on output or stability:** DataComPy becomes the primary engine, and Lakehouse Federation or staged snapshots provide source access.
+### Phase 2a — Power BI measure checks (decided; starts first)
+- Intake-connector framework: one connector contract for the source and target sides, returning in-memory DataFrames and evidence (no staging); Lakebridge working-data clean-up.
+- **Measure checks** plus the first semantic-model connector: **Power BI / Fabric**, through a service principal (`executeQueries`, with XMLA for models with RLS if PB0 proves it).
+- ✅ The four verdicts (Passed / Failed / Couldn't compare / Passed with limits) and "what was compared", applied to the existing MVP checks (built 2026-12-14; measure checks get them when they arrive).
 
-### Phase 1 — MVP (6–8 weeks)
-- Configuration wizard for Unity Catalog tables (federated sources included), with versioned configs.
-- Checks: row count, schema, aggregates, key-based column comparison, duplicate gate, tolerances, thresholds.
-- Both engines behind the routing rule, with the normalized results layer.
-- Dashboard (latest status per definition, plus run history), results and drill-down, CSV export.
-- Scheduling through Jobs, with email notification.
-- On-behalf-of-user permissions, masking, audit.
-
-### Phase 2
-- Exception assignment and resolution workflow.
-- Client validation report export.
-- Genie space over the results, then an AI narrative with verified facts kept separate from hypotheses.
-- Teams notifications.
-- Trend analysis and comparison of a run against the previous one.
+### Phase 2b — Operations and sign-off (order set by the discovery answers)
+- Exception assignment and resolution.
+- Client validation report.
+- Storage escalation (§5): "keys only" storage, comparing against an existing copy (Bronze), **fingerprints** for sign-off evidence and drift, and full snapshots behind their guardrails.
+- File sources (CSV, Excel, Parquet, JSON, QVD, SharePoint via Graph) *(placement proposed, not yet confirmed)*.
+- Trends and comparison of one run with another; Teams notifications.
+- Genie space over the results, then an AI narrative that keeps verified facts separate from hypotheses.
 
 ### Phase 3
-- Approval and sign-off workflows.
-- Business-rule checks as a governed library.
-- Incident creation (ServiceNow/Jira).
-- A multi-client template library.
+- Sign-off and approvals
+- Library of business rules
+- ServiceNow/Jira
+- Multi-client templates
+- Application and API sources (Lakeflow Connect) *(placement proposed, not yet confirmed)*
+- More semantic-model connectors: Qlik Sense (Engine API), QlikView (QVD or export), Tableau *(proposed)*
 
-## 8. Risks and open questions
+## 8. Questions: answered and open
+
+### Answered
+| Question | Answer |
+|---|---|
+| Dev workspace? | `target` profile, AWS workspace 7474645607548631 |
+| Is Lakebase available? | Yes. Project `recon-studio` (0.5–1 CU, scales to zero) |
+| Frontend stack? | FastAPI + React (Vite, TypeScript) |
+| Is Lakebridge acceptable for client delivery? | Yes, under conditions: pinned version, mandatory adapter, DataComPy as a full second engine, first-line support from us, legal review |
+| Are the Lakebridge output schemas usable? | Yes. Mapped in S5 (`main`, `metrics`, `details`, `aggregate_*`) |
+| Does DataComPy work on serverless? | Yes, version 1.3.0 on environment v4 (Spark Connect) |
+| Can the app run Lakebridge without the CLI? | Yes, through `TriggerReconService` from a job, with the config built in code |
+| Is the runtime acceptable at 10M rows? | Yes, about 1–1.5 minutes of serverless compute per comparison with either engine |
+| Can we compare any source, e.g. QlikView? | Not directly today: the engines read databases only, and QlikView is not one |
+| Should non-database sources be supported? | **Yes** (user decision): read in place by an intake connector (§5) |
+| Do we copy source or target data to compare it? | **No** (user decision): compare in place, store results and evidence, not data. Mismatch records are masked, capped and retained for a limited time, with a "keys only" option. When that is not enough, escalate in order: reuse an existing copy (Bronze), then fingerprints (salted row hashes, no values), then a full snapshot only as a governed last resort (§5) |
+| Are snapshots allowed? | **Only as step 4 of the escalation order** (user decision): written reason, admin approval, 30-day auto-delete, masked columns, restricted schema, audited access (§5) |
+| Which semantic-model tool comes first? | **Power BI** (user decision) |
+| How does the connector get access in client tenants? | **We provide it** (user decision): a service principal, the API enabled by the tenant admin, and Premium/Fabric capacity for the XMLA endpoint |
+| Do measure checks test semantic-model filters or RLS? | **No** (user decision). Compare unfiltered source and target data. The service principal runs above Viewer, so RLS does not apply (§5) |
+| How are measures with built-in logic (time intelligence, currency) compared? | **At the base measure** (user decision). Exceptions are decided per measure in the pilot (§5) |
+| Is a semantic model source data? | **No** (user decision). It is the consumption layer: usually a target, a reference source only in BI-to-BI migrations, compared at measure level, and always alongside row checks, never instead of them (§2) |
+| What is the scope: databases only, or end to end? | **Any source to any target, end to end** (user decision): databases, files, lakehouse layers and BI semantic models (Qlik, Power BI, Tableau) on either side (§2, §5) |
+| How do we open the conversation? | Three discovery questions first, then a pitch tailored to the answers (Go-to-market) |
+| What happens when keys are duplicated? | The row-by-row check ends as "Couldn't compare" and lists the duplicates; other checks still run (§4) |
+| Can a Lakebridge check say "Passed"? | Only "Passed with limits", because it never compares trailing spaces (§3) |
+| Which moment does a measure check compare? | The model's last refresh. The Databricks side is read at the Delta version current at that time (§5) |
+| Grants model for the results schema? | **One account group** (user decision): `recon-studio-users` reads results; `recon-studio-investigators` also sees stored values (column mask). Applied by the `recon-setup` job (M7) |
+| What does a comparison cost? | About 1 DBU (under $0.55 at list price) per 10M-row comparison, with either engine; a run stopped at the duplicate-key gate about 0.34 DBU (S8) |
+
+### Open
+| # | Question | Owner | Blocks |
+|---|---|---|---|
+| 1 | Which SQL Server instance for the spike: an existing one or a new Azure SQL DB? Requested from the team (database `recon_test`) | Team | S2, S6, final go/no-go, SQL Server in the MVP |
+| 3 | Legal review of the Databricks License (AS-IS, $1,000 liability cap) | Legal | First client engagement |
+| 4 | Confirm DataComPy's licence (Apache-2.0) | Us | First client engagement |
+| 5 | Which client or engagement for the pilot? | Leadership | Phase 2b order |
+| 6 | Client data-residency rules for stored mismatch values | Client | Masking defaults, retention |
+| 7 | Which LLM endpoint is approved for the AI layer? | Leadership / client | Phase 2b AI |
+| 8 | Should DataComPy's `sensitive_columns` handling replace or supplement our masking? | Us | Masking design for connector sides (Phase 2a) |
+| 9 | Verify receipt of the failure email from a scheduled run | Us | Closing M5 |
+| 10 | Ask the three discovery questions; their answers set the Phase 2b order | Us, with the team or client | Pitch, Phase 2b order |
+| 11 | Confirm the pitch line | Sanket | Pitch |
+| 12 | Confirm file sources in Phase 2b and app/API sources in Phase 3 | Sanket | Roadmap |
+| 13 | Data that exists only inside a BI app (a `.qvw` with no QVD output) needs the tool's export or API; no solution yet | Us | BI-tool sources |
+| 14 | Power BI query limits: documented (100k rows / 1M values / 15 MB per query, 120 requests a minute); still to measure on real grids in PB0 | Us | Measure-check paging |
+| 15 | Default engine for SQL Server sources (case-insensitive collation): DataComPy through Federation, or Lakebridge with transformations? | Us, from spike S6 | SQL Server in the MVP |
+| 16 | Do models with RLS work through XMLA as the service principal from serverless? | Us, from PB0 | Power BI models with RLS |
+
+## 9. Risks
 
 | Risk | Mitigation |
 |---|---|
-| Lakebridge output schema changes between releases | Pin the version; the adapter layer isolates the UI |
-| Labs project support status | Confirm in Phase 0; DataComPy is the fallback |
-| Source load from live comparisons | Aggregate-first strategy, JDBC partitioning, off-peak schedules, staged snapshots for large tables |
-| Sensitive data copied into results | Masking at write, column masks, restricted schema |
-| Overlap with what Lakebridge already ships | Differentiate on operations, exceptions and reporting; reuse its dashboard where useful |
+| Lakebridge changes its config or output between releases | Pinned version, adapter, contract test, spike jobs as regression tests |
+| Lakebridge stalls or loses support | DataComPy is already a full second engine |
+| Raw values copied into Lakebridge metadata | Restrict `sandbox.recon_lakebridge` to the runner (M7) |
+| Sampled results mistaken for complete ones | Verdict "Passed with limits: detail is a sample"; each group labelled "All stored" or "Sample"; per-column counts shown as "at least N"; the exact total mismatch count is the headline |
+| A false "Passed" (a difference the engine cannot see) | Every known blind spot is stated in the verdict (trailing spaces on Lakebridge); duplicate keys stop the key comparison; measure checks compare the same moment on both sides |
+| Load on the source from live comparisons | Push-down of hashes and aggregates, aggregates first, JDBC partitioning, off-peak schedules; then an existing Bronze copy or fingerprints; a full snapshot only as a governed last resort |
+| Full snapshots become a habit, so data is copied after all | Escalation order enforced in the wizard (steps 2–3 offered first), admin approval, auto-delete, and the step used recorded on every run |
+| SQL Server behaviour (collation, trailing spaces, datetime precision) still untested | S2/S6 before the final go/no-go |
+| Overlap with what Lakebridge already ships | Differentiate on operations, exceptions and reporting |
+| BI APIs differ per tool and change over time | One connector contract; each connector is isolated and tested against a fixed sample model |
+| Measure differences caused by model logic, not data | Unfiltered queries as a service principal not subject to RLS; base measures by default, exceptions agreed per measure in the pilot; query and identity recorded with each run |
+| The service principal sees all the data in the model | Least-privilege workspace role, a secret in a Databricks secret scope, grids stay in memory; only masked mismatch records are stored |
+| Scope creep from "any source" | Add connectors in order of client demand; the core engine and UI stay unchanged |
 
-**Open questions:**
-- Which first client or engagement do we target for the pilot?
-- What are the clients' data-residency rules for storing mismatch values?
-- Is Lakebase available in the target workspaces?
-- Which LLM endpoint is approved for Phase 2?
+## Go-to-market
+
+**Pitch line (proposed, not yet confirmed):** "Proof your migrated data is right, from first check to client sign-off, without writing code."
+
+**Discovery before the pitch (decided).** We ask the team or client three open questions first, then pitch only the parts that match their answers:
+1. "What's the biggest pain when validating data in a migration?"
+2. "When source and target don't match, how do teams usually track those mismatches until they're fixed or accepted?"
+3. "What proof do clients usually need before they sign off on go-live?"
+
+| If the answers stress… | Lead with… |
+|---|---|
+| Effort and slowness of validation | No-code wizard, scheduling, automatic engine choice |
+| Tracking mismatches | Investigation, exception workflow (Phase 2b) |
+| Client sign-off | Verdicts with "what was compared", fingerprints, validation report (Phase 2b–3) |
+| Non-database sources or BI | Any-source intake, Power BI measure checks (Phase 2a) |
 
 ## Sources
+- Spike evidence: [spike/FINDINGS.md](spike/FINDINGS.md). Build log: [EXECUTION_PLAN.md §6](EXECUTION_PLAN.md)
 - [Lakebridge Reconcile Guide](https://databrickslabs.github.io/lakebridge/docs/reconcile/)
 - [Lakebridge Reconcile Configuration](https://databrickslabs.github.io/lakebridge/docs/reconcile/configuration/)
 - [Lakebridge Running Reconcile](https://databrickslabs.github.io/lakebridge/docs/reconcile/running/)
 - [DataComPy docs](https://capitalone.github.io/datacompy/)
 - [DataComPy Spark usage](https://capitalone.github.io/datacompy/spark_usage.html)
-- [DataComPy README](https://raw.githubusercontent.com/capitalone/datacompy/main/README.md)

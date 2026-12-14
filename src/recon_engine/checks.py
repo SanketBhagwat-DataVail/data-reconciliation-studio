@@ -115,7 +115,3 @@ def mismatch_checks(
 
 def skipped(name: str, reason: str) -> CheckResult:
     return CheckResult(name, None, details={"skipped": reason})
-
-
-def overall_status(checks: list[CheckResult]) -> str:
-    return "FAILED" if any(c.passed is False for c in checks) else "PASSED"

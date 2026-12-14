@@ -7,6 +7,7 @@ from it; nothing downstream should depend on engine config shapes directly.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from enum import StrEnum
 from typing import Annotated
@@ -21,6 +22,13 @@ _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _FORBIDDEN_SQL = re.compile(
     r";|--|/\*|\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|"
     r"exec|execute|call|copy|optimize|vacuum)\b",
+    re.IGNORECASE,
+)
+# Expressions run as the runner's identity, so they must not reach beyond the row:
+# no subqueries, no other data sources, no secrets, no network or model calls.
+_FORBIDDEN_FUNCS = re.compile(
+    r"\b(select|read_files|secret|try_secret|http_request|remote_query|"
+    r"java_method|reflect|ai_[a-z_]+)\b",
     re.IGNORECASE,
 )
 
@@ -65,6 +73,10 @@ def check_expression(expr: str) -> str:
         raise ValueError("expression is empty")
     if _FORBIDDEN_SQL.search(expr):
         raise ValueError(f"expression must be a single read-only expression: {expr!r}")
+    if m := _FORBIDDEN_FUNCS.search(expr):
+        raise ValueError(
+            f"expression may only use the row's own columns, not {m.group(0)!r}: {expr!r}"
+        )
     return expr
 
 
@@ -216,6 +228,11 @@ class ReconConfig(_Strict):
 
     def to_json(self) -> str:
         return self.model_dump_json(by_alias=True, indent=2)
+
+    def content_hash(self) -> str:
+        """SHA-256 of the canonical JSON. Runs record it; the app links runs to config
+        versions with it, so formatting differences in a config file don't matter."""
+        return hashlib.sha256(self.to_json().encode()).hexdigest()
 
     @classmethod
     def from_json(cls, data: str) -> ReconConfig:

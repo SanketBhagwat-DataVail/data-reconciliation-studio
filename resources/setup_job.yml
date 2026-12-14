@@ -1,0 +1,32 @@
+resources:
+  jobs:
+    recon_setup:
+      name: recon-setup
+      description: "Applies the access rules for results and Lakebridge metadata (run after each deploy)"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: apply_access_rules
+          environment_key: setup
+          spark_python_task:
+            python_file: ../jobs/recon_setup.py
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --results-schema
+              - ${var.results_schema}
+              - --lakebridge-schema
+              - ${var.lakebridge_schema}
+              - --users-group
+              - ${var.users_group}
+              - --investigators-group
+              - ${var.investigators_group}
+              - --strict
+              - ${var.strict_catalog_check}
+              - --src-path
+              - ${workspace.file_path}/src
+      environments:
+        - environment_key: setup
+          spec:
+            environment_version: "4"
+            dependencies:
+              - pydantic>=2.7

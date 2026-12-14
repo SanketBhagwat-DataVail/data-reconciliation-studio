@@ -9,3 +9,11 @@ build/
 .databricks/
 .env
 node_modules/
+
+# App build outputs (scripts/build_app.py); deployed via sync.include
+app/static/
+app/recon_engine/
+app/seed_configs/
+
+# Local browser checks
+.playwright-mcp/

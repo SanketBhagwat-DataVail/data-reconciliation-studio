@@ -110,9 +110,22 @@ Created in the metadata schema: `main`, `metrics`, `details`, `schema_details`, 
 
 Both engines are viable. The routing rule in PLAN.md holds, with two changes: the space-fidelity rule above, and a common column set that we always compute ourselves.
 
-## S8 — Runtime and cost ⏳ partial (2026-12-09)
+## S8 — Runtime and cost ✅ (2026-12-09, DBUs read 2026-12-14)
 
-**DBU cost: pending.** `system.billing.usage` currently ends at 07:20 UTC, and the spike ran 09:56–10:42 UTC. Re-run `spike/s8_cost.sql` once billing catches up (normally within a few hours).
+**DBU cost per comparison (from `system.billing.usage`, `spike/s8_cost.sql`).** SKU `ENTERPRISE_JOBS_SERVERLESS_COMPUTE_US_WEST_OREGON`, list price **$0.45 per DBU**. One `recon-runner` run = one full comparison of 10M source rows against about 10M target rows, including row counts, the duplicate-key gate, aggregates, the engine comparison and writing results:
+
+| Engine | Runs | DBU per run | List price per run | Runner time (results summary) |
+|---|---|---|---|---|
+| Lakebridge | 8 | 0.79–1.08 (median 0.86) | $0.36–0.49 (median $0.39) | 79–124 s |
+| DataComPy | 2 | 0.86–1.20 | $0.39–0.54 | 81–82 s |
+| Stopped at the duplicate-key gate | 1 | 0.34 | $0.15 | 25 s |
+| Lakebridge, auto-retried by serverless (before the M5 fix) | 1 | 1.71 | $0.77 | two attempts |
+
+- **About 1 DBU, under $0.55 at list price, per 10M-row comparison, with either engine.** Cost does not decide the engine choice. A daily schedule on one 10M-row pair costs about $12–16 a month at list price.
+- The duplicate-key gate saves about two thirds of the cost when it stops a run.
+- The retried run cost double. This confirms the value of `disable_auto_optimization: true` (M5).
+- The spike jobs themselves: seed 10M rows 0.42–0.53 DBU; the DataComPy spike (2 comparisons + report) 2.07 DBU; the Lakebridge spike 0.85–1.69 DBU.
+- Not included: SQL warehouse time for the app's reads (shared warehouse, small queries), Lakebase (0.5–1 CU, scales to zero), the app's compute. Usage is billed per hour bucket, so runs started in the same hour are attributed by `job_run_id`, not by time.
 
 **Run durations (serverless, from the Jobs API):**
 
@@ -142,11 +155,55 @@ Sources: Lakebridge README "Project Support", the LICENSE file, the GitHub API (
 4. **We own first-line support** for our runner; client documentation states that Lakebridge is a Databricks Labs project.
 5. **Legal review** of the Databricks License before the first client engagement.
 
+## PB0 — Power BI connector spike ⏳ started (2026-12-14)
+
+### Documentation check (Microsoft Learn, read 2026-12-14)
+| Topic | Finding | Effect on the design |
+|---|---|---|
+| Execute Queries limits | 100,000 rows or 1,000,000 values per query, 15 MB per response, 120 requests/min per user, one query per call | Paging by dimension slices; a result that reaches a limit fails rather than being truncated (implemented) |
+| Execute Queries scope | DAX only; **INFO functions and DMVs are not supported** | Model metadata (measures, columns) cannot come from `executeQueries`. Use XMLA or the Fabric item-definition API (to test) |
+| **Service principal + RLS** | Execute Queries: service principals "aren't supported for datasets with RLS … or SSO enabled" | **The planned path fails on any model that has RLS roles**, even though RLS would not filter the principal. Alternatives to test: XMLA as the principal, where RLS is not applied, or a dedicated Contributor user account on `executeQueries` |
+| RLS and roles | RLS does not apply to workspace Admin, Member or Contributor. A service principal cannot be added to an RLS role, so RLS is never applied to it | Confirms the "unfiltered" rule for XMLA access |
+| Tenant settings | "Dataset Execute Queries REST API"; service principals allowed to use the APIs through a security group. The setting's exact current name differs between pages | Admin checklist (PB-P2) |
+| Fabric F SKU | Bought through an Azure subscription, pay-as-you-go, can be paused. **Below F64, people who publish or view reports need a Power BI Pro licence**; service principals do not | F2 is enough for the spike. The person who builds the sample model needs Pro or a trial licence |
+| XMLA | Available on Premium, PPU and Embedded workspaces; read-only by default. F2 and A1 are not named explicitly | Confirm on the capacity we create |
+| Fabric trial | 60 days, F4 or F64; service principal and XMLA support not stated | A possible zero-cost alternative to F2; confirm both |
+
+Not verified from the docs: the F2 hourly price (use the Azure pricing calculator); adding a service principal to a workspace role (expected to work; test it).
+
+### Built offline (no Azure access yet)
+`src/recon_engine/connectors/powerbi.py`, with tests in `tests/test_powerbi_connector.py` (14 tests):
+- DAX generation (`SUMMARIZECOLUMNS`, no business filters) with escaping of table, column and measure names;
+- paging slices through `TREATAS`;
+- response parsing (`Table[Column]` / `[alias]` → aliases; BLANK → None);
+- limit checks that fail on a truncated result, and slice planning;
+- a standard-library HTTP client with client credentials, retry on 429/503, and endpoints for workspaces, models, refresh history and Execute Queries.
+
+### Access check, DatavailDEV tenant (2026-12-14, through the portals, read-only)
+| Item | Finding | Effect |
+|---|---|---|
+| Tenant | `Sanket.Bhagwat@DatavailDEV.com`, Default Directory `DatavailDEV.com` (c259298b-8226-47e0-8fb8-28b8d0fee073); the only directory | — |
+| Azure subscription | **None.** The portal shows "Welcome to Azure! Don't have a subscription?", with 0 subscriptions and no resource groups | No F2 capacity, Azure SQL or Key Vault until a subscription is assigned |
+| Entra app registration | "Users can register applications" = **Yes**; user settings are read-only to us (not a tenant admin) | We can create the service principal ourselves |
+| Power BI licence | **Free account**; the Fabric 60-day trial is offered ("Start trial") | The trial gives trial capacity and paid features: a free path for PB0 |
+| Fabric/Power BI admin | **No.** The admin portal shows only capacity settings; there are no tenant settings | The service-principal and Execute Queries tenant settings need the tenant's Fabric admin |
+| Power BI Desktop | Installed (Microsoft Store version) | We can build and publish the sample model locally |
+
+### Set-up done (2026-12-14)
+- **Fabric and Power BI trial activated** on the user's account: 60 days, trial capacity in the tenant home region (Central India), plus a Power BI individual trial for paid features.
+- **App registered:** `recon-studio-pbi`, single tenant (Default Directory). Client ID `6b6cfe72-0234-4437-9ebb-9add4d034683`, tenant `c259298b-8226-47e0-8fb8-28b8d0fee073`. No secret and no API permissions yet. Power BI service-principal access is controlled by tenant settings, not by API permissions.
+
+### Still to run once Azure and Power BI access exist
+1. Token, workspaces and models through the service principal.
+2. A grid query on the sample model: check the response shape and types against the parser.
+3. Limits: a grid of more than 100k rows; throttling.
+4. **RLS model:** `executeQueries` as the service principal (expected to fail), XMLA as the service principal, and `executeQueries` as a Contributor user.
+5. Metadata: XMLA DMVs versus the Fabric item-definition API.
+6. Whether a UC HTTP connection can hold the client credentials.
+
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. Still open: SQL Server source (S2, S3 source side, S6) and the DBU numbers (S8).
 
 ## Pending
 - S2, S3 (SQL Server side), S6: SQL Server source pending from the team (database `recon_test`).
-- S8: DBU numbers once billing catches up.
-- S8: DBU cost for both engines.
 - S9: Lakebridge support position.
