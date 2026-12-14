@@ -22,11 +22,12 @@ from typing import Annotated
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import DatabricksError
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import checks_sql as sqlc
+from . import investigate as inv
 from . import runner_jobs as rj
 from .access import AccessCache, probe_sql, readable_tables
 from .runs import VersionIndex, attach, runs_query, tables_to_check
@@ -313,8 +314,8 @@ def parse_json(text: str | None):
         return text
 
 
-@app.get("/api/runs/{run_id}")
-def get_run(run_id: str, ctx: User) -> dict:
+def visible_run(ctx: UserCtx, run_id: str, warnings: list[str]):
+    """(run summary, version ref, definition), or 404 if missing or not readable."""
     table = ctx.s.settings.results_table
     rows = ctx.wh.query(
         f"SELECT * FROM {table('recon_run_summary')} WHERE run_id = :run_id",
@@ -324,11 +325,18 @@ def get_run(run_id: str, ctx: User) -> dict:
         raise HTTPException(404, "run not found")
     run = rows[0]
     ref = VersionIndex(ctx.s.store.versions()).resolve(run)
-    warnings: list[str] = []
     defs = [d for d in visible(ctx, warnings) if ref and d["definition_id"] == ref.definition_id]
     if not defs:
         # Same answer as a missing run: do not reveal runs on tables the user can't read.
         raise HTTPException(404, "run not found")
+    return run, ref, defs[0]
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str, ctx: User) -> dict:
+    table = ctx.s.settings.results_table
+    warnings: list[str] = []
+    run, ref, definition = visible_run(ctx, run_id, warnings)
 
     checks = ctx.wh.query(
         f"SELECT check_name, passed, observed, limit_value, unit, details"
@@ -347,6 +355,9 @@ def get_run(run_id: str, ctx: User) -> dict:
         {"run_id": run_id},
     )
     run["config"] = parse_json(run.pop("config_json", None))
+    config = run["config"] if isinstance(run["config"], dict) else {}
+    groups = inv.groups(mismatches, checks)
+    complete = inv.overall_complete(run.get("detail_complete"), groups)
     job = next(
         (j for j in job_runs_or_warn(ctx, warnings) if j["run_id"] == str(run["run_id"])), None
     )
@@ -360,11 +371,103 @@ def get_run(run_id: str, ctx: User) -> dict:
     )
     return {
         "run": {**run, "definition_id": ref.definition_id, "version": ref.version},
-        "definition": definition_out(defs[0]),
+        "definition": definition_out(definition),
         "checks": checks,
-        "stored_mismatches": mismatches,
+        "differences": {
+            "groups": groups,
+            "note": inv.detail_note(
+                run.get("engine"),
+                complete,
+                None if config.get("full_detail") else config.get("mismatch_sample_cap", 10_000),
+            ),
+            "complete": complete,
+            "masked_columns": config.get("masked_columns", []),
+        },
         "warnings": warnings,
     }
+
+
+def _filters(mismatch_type: str | None, column: str | None, key: str | None):
+    try:
+        return inv.where_clause(mismatch_type or None, column or None, key)
+    except inv.FilterError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/runs/{run_id}/differences")
+def run_differences(
+    run_id: str,
+    ctx: User,
+    type: str | None = None,
+    column: str | None = None,
+    key: str | None = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> dict:
+    """Stored differences of a run, filtered and paged."""
+    if not (1 <= limit <= inv.PAGE_MAX) or offset < 0:
+        raise HTTPException(400, f"limit must be 1-{inv.PAGE_MAX}, offset at least 0")
+    visible_run(ctx, run_id, [])
+    where, params = _filters(type, column, key)
+    rows = ctx.wh.query(
+        inv.page_sql(ctx.s.settings.results_table("recon_mismatch"), where, limit, offset),
+        {"run_id": run_id, **params},
+    )
+    total = rows[0]["total"] if rows else None
+    if total is None and offset == 0:
+        total = 0
+    return {
+        "rows": [{k: v for k, v in r.items() if k != "total"} for r in rows],
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+    }
+
+
+@app.get("/api/runs/{run_id}/differences.csv")
+def export_differences(
+    run_id: str,
+    ctx: User,
+    type: str | None = None,
+    column: str | None = None,
+    key: str | None = None,
+):
+    """The filtered stored differences as CSV (values as stored: masked columns hashed)."""
+    visible_run(ctx, run_id, [])
+    where, params = _filters(type, column, key)
+    table = ctx.s.settings.results_table("recon_mismatch")
+    args = {"run_id": run_id, **params}
+
+    def page(offset: int) -> list[dict]:
+        return ctx.wh.query(inv.page_sql(table, where, inv.EXPORT_PAGE, offset), args)
+
+    first = page(0)  # before the response starts, so errors still return a status
+    total = first[0]["total"] if first else 0
+    exported = min(total, inv.EXPORT_MAX)
+
+    def pages():
+        yield first
+        for offset in range(inv.EXPORT_PAGE, exported, inv.EXPORT_PAGE):
+            yield page(offset)[: exported - offset]
+
+    ctx.s.store.record(
+        ctx.user,
+        "run.export",
+        "run",
+        str(run_id),
+        {"type": type, "column": column, "key": key, "rows": exported, "total": total},
+    )
+    name = f"recon-run-{run_id}-differences.csv"
+    return StreamingResponse(
+        inv.csv_chunks(str(run_id), pages()),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Rows-Total": str(total),
+            "X-Rows-Exported": str(exported),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # ---------- configuration wizard (M4) ----------

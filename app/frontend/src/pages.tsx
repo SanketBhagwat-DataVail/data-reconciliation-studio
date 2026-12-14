@@ -17,6 +17,7 @@ import {
   useMe,
   when,
 } from "./ui";
+import { Investigation } from "./investigate";
 import { IssueList } from "./wizard";
 
 const POLL_MS = 5000;
@@ -432,10 +433,8 @@ export function RunPage({ runId }: { runId: string }) {
     ) : (
       <ErrorState message={load.message} retry={retry} />
     );
-  const { run, definition: d, checks, stored_mismatches, warnings } = load.data;
+  const { run, definition: d, checks, differences, warnings } = load.data;
   const failed = checks.filter((c) => c.passed === false).length;
-  const totalStored = stored_mismatches.reduce((a, m) => a + m.rows, 0);
-  const sampled = stored_mismatches.some((m) => m.sampled);
 
   return (
     <>
@@ -519,34 +518,10 @@ export function RunPage({ runId }: { runId: string }) {
         </tbody>
       </table>
 
-      <h2>Stored differences</h2>
-      <p className="sub">
-        {totalStored === 0
-          ? "No row-level differences were stored for this run."
-          : sampled
-            ? `${num(totalStored)} rows stored. This is a sample, capped by the config; the check counts above are complete.`
-            : `${num(totalStored)} rows stored. Every difference is stored.`}{" "}
-        Drill-down into rows comes in a later release.
-      </p>
-      {stored_mismatches.length > 0 && (
-        <table className="grid narrow">
-          <thead>
-            <tr>
-              <th>Type</th>
-              <th>Column</th>
-              <th className="num">Rows stored</th>
-            </tr>
-          </thead>
-          <tbody>
-            {stored_mismatches.map((m) => (
-              <tr key={`${m.mismatch_type}:${m.column_name}`}>
-                <td>{m.mismatch_type.replace(/_/g, " ")}</td>
-                <td className="mono">{m.column_name ?? "—"}</td>
-                <td className="num">{num(m.rows)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {active ? (
+        <p className="sub">Differences appear here when the run finishes.</p>
+      ) : (
+        <Investigation key={run.run_id} runId={String(run.run_id)} differences={differences} />
       )}
 
       {(run.routing_reasons?.length || run.warnings?.length) && (

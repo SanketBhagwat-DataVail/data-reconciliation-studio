@@ -77,11 +77,52 @@ export interface CheckRow {
   details: unknown;
 }
 
-export interface MismatchCount {
+export interface DifferenceGroup {
   mismatch_type: string;
   column_name: string | null;
-  rows: number;
-  sampled: boolean;
+  stored: number;
+  /** Full count from the checks; null if unknown. */
+  total: number | null;
+  total_is_lower_bound: boolean;
+  pct: number | null;
+  /** Every difference of this group is stored (null: unknown). */
+  complete: boolean | null;
+}
+
+export interface Differences {
+  groups: DifferenceGroup[];
+  note: string;
+  complete: boolean | null;
+  masked_columns: string[];
+}
+
+export interface DifferenceRow {
+  mismatch_type: string;
+  column_name: string | null;
+  key_json: string | null;
+  source_value: string | null;
+  target_value: string | null;
+  is_sampled: boolean;
+}
+
+export interface DifferenceFilter {
+  type?: string;
+  column?: string;
+  key?: string;
+}
+
+export function differencesQuery(f: DifferenceFilter, extra: Record<string, number> = {}) {
+  const q = new URLSearchParams();
+  if (f.type) q.set("type", f.type);
+  if (f.column) q.set("column", f.column);
+  if (f.key?.trim()) q.set("key", f.key.trim());
+  for (const [k, v] of Object.entries(extra)) q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+export function exportUrl(runId: string, f: DifferenceFilter) {
+  return `/api/runs/${encodeURIComponent(runId)}/differences.csv${differencesQuery(f)}`;
 }
 
 export interface RunDetail {
@@ -97,7 +138,7 @@ export interface RunDetail {
   };
   definition: Definition;
   checks: CheckRow[];
-  stored_mismatches: MismatchCount[];
+  differences: Differences;
   warnings: string[];
 }
 
@@ -237,6 +278,10 @@ export const api = {
     put<{ schedule: Schedule }>(`${defPath(id)}/schedule`, body),
   deleteSchedule: (id: string) => del<{ schedule: null }>(`${defPath(id)}/schedule`),
   run: (runId: string) => get<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
+  differences: (runId: string, f: DifferenceFilter, offset: number, limit: number) =>
+    get<{ rows: DifferenceRow[]; total: number | null; offset: number; limit: number }>(
+      `/api/runs/${encodeURIComponent(runId)}/differences${differencesQuery(f, { offset, limit })}`,
+    ),
   catalogs: () => get<{ items: string[] }>("/api/uc/catalogs"),
   schemas: (catalog: string) =>
     get<{ items: string[] }>(`/api/uc/schemas?catalog=${encodeURIComponent(catalog)}`),

@@ -237,3 +237,23 @@ table.grid.compact th, table.grid.compact td { padding: 6px 10px; vertical-align
 .facts.compact { margin: 0 0 10px; }
 .notice.warn-notice { color: var(--warn); background: var(--warn-bg); }
 .error-text { color: var(--bad); }
+
+/* M6: investigation */
+h3 { font-size: 15px; margin: 20px 0 8px; }
+.hotspots { list-style: none; padding: 0; margin: 0 0 12px; max-width: 760px; }
+.hotspots li { border-bottom: 1px solid var(--line); }
+.hot-row { display: grid; grid-template-columns: minmax(120px, 200px) 1fr auto; gap: 12px; align-items: center; width: 100%; padding: 7px 4px; text-align: left; }
+.hot-row:hover, .hot-row:focus-visible { background: var(--info-bg); }
+.hot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hot-bar { height: 8px; background: color-mix(in srgb, var(--line) 60%, transparent); border-radius: 4px; overflow: hidden; }
+.hot-bar span { display: block; height: 100%; background: var(--bad); border-radius: 4px; }
+.hot-n { min-width: 110px; text-align: right; font-variant-numeric: tabular-nums; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 0 0 6px; }
+.filters label { display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.filters select, .filters input { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); min-width: 160px; }
+.filters .export { margin-left: auto; text-decoration: none; }
+.grid.rows td { vertical-align: top; }
+.value { display: inline-block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin: 8px 0 16px; }
+.pager .hint { margin-right: auto; }
+.is-loading { opacity: 0.55; transition: opacity 0.15s; }
