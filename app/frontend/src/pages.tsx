@@ -7,8 +7,8 @@ import {
   ErrorState,
   Link,
   Loading,
-  PassBadge,
   StatusBadge,
+  VerdictBadge,
   Warnings,
   duration,
   num,
@@ -459,7 +459,7 @@ export function RunPage({ runId }: { runId: string }) {
         </div>
         <div className="actions">
           {run.active && <CancelButton runId={run.run_id} onDone={() => refresh()} />}
-          {!active && run.status !== "PASSED" && (
+          {!active && run.status !== "PASSED" && run.status !== "PASSED_WITH_LIMITS" && (
             <button
               className="btn"
               disabled={again.busy}
@@ -485,6 +485,11 @@ export function RunPage({ runId }: { runId: string }) {
         </div>
       )}
 
+      {run.compared && (
+        <p className="compared">
+          <span className="hint">What was compared:</span> {run.compared}
+        </p>
+      )}
       <section className="tiles">
         <Tile label="Checks failed" value={`${failed} of ${checks.length}`} tone={failed ? "bad" : "ok"} />
         <Tile label="Source rows" value={num(run.source_rows)} hint={`Delta version ${num(run.source_version)}`} />
@@ -508,11 +513,13 @@ export function RunPage({ runId }: { runId: string }) {
             <tr key={c.check_name} className={c.passed === false ? "row-bad" : undefined}>
               <td>{checkLabel(c.check_name)}</td>
               <td>
-                <PassBadge passed={c.passed} />
+                <VerdictBadge verdict={c.verdict} />
               </td>
               <td className="num">{observedText(c)}</td>
               <td className="num">{limitText(c)}</td>
-              <td className="small">{noteText(c)}</td>
+              <td className="small">
+                {[c.verdict_note, c.passed === null ? "" : noteText(c)].filter(Boolean).join(". ")}
+              </td>
             </tr>
           ))}
         </tbody>

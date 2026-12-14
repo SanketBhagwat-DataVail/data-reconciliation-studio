@@ -4,8 +4,10 @@ Steps: load config -> plan columns (our schema check) -> snapshot versions -> ro
 -> duplicate-key gate -> aggregates -> route -> engine compare -> threshold evaluation
 -> write results (idempotent per run_id).
 
-A FAILED status is a data finding: the job still succeeds, unless --fail-on-breach is
-true (scheduled runs), so that the job's failure notification reports it. ERROR (an
+The run's status is its worst check verdict (recon_engine.verdicts): PASSED,
+PASSED_WITH_LIMITS, NOT_COMPARED or FAILED. A FAILED status is a data finding: the job
+still succeeds, unless --fail-on-breach is true (scheduled runs), so that the job's
+failure notification reports it. ERROR (an
 exception) always fails the job, after the error is recorded in the run summary.
 
 Parameters:
@@ -64,6 +66,7 @@ def main() -> None:
 
     from recon_engine import checks as ck
     from recon_engine import spark_ops as ops
+    from recon_engine import verdicts as vd
     from recon_engine.models import Engine, ReconConfig
     from recon_engine.plan import plan_columns
     from recon_engine.results import ResultStore, RunSummary, now
@@ -179,11 +182,26 @@ def main() -> None:
                 )
                 mismatch_frames.extend([er.value_detail, *er.missing_detail])
 
-        store.write_checks(args.run_id, results)
+        rows = vd.apply(
+            [
+                {
+                    "check_name": c.name,
+                    "passed": c.passed,
+                    "observed": c.observed,
+                    "details": c.details,
+                }
+                for c in results
+            ],
+            summary.engine,
+            summary.detail_complete,
+        )
+        verdicts = [(r["verdict"], r["verdict_note"]) for r in rows]
+        store.write_checks(args.run_id, results, verdicts)
         store.write_mismatches(
             args.run_id, mismatch_frames, is_sampled=not bool(summary.detail_complete)
         )
-        summary.status = ck.overall_status(results)
+        # FAILED, NOT_COMPARED, PASSED_WITH_LIMITS or PASSED (the worst check verdict).
+        summary.status = vd.run_verdict([v for v, _ in verdicts])
     except Exception as e:  # noqa: BLE001 - record, then fail the job
         summary.status = "ERROR"
         summary.error_message = f"{type(e).__name__}: {e}\n{traceback.format_exc()[-3000:]}"

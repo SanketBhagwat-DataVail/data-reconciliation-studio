@@ -174,6 +174,8 @@ const STATUS_CLASS: Record<string, string> = {
   PASSED: "ok",
   FAILED: "bad",
   ERROR: "bad",
+  PASSED_WITH_LIMITS: "ok limits",
+  NOT_COMPARED: "warn",
   RUNNING: "info",
   STARTING: "info",
   QUEUED: "info",
@@ -187,13 +189,15 @@ export function StatusBadge({ status }: { status: string | null | undefined }) {
   return <span className={`badge ${STATUS_CLASS[status] ?? "muted"}`}>{label(status)}</span>;
 }
 
-export function PassBadge({ passed }: { passed: boolean | null }) {
-  if (passed === null) return <span className="badge muted">Skipped</span>;
-  return passed ? <span className="badge ok">Pass</span> : <span className="badge bad">Fail</span>;
+/** A check's verdict (the four states of PLAN.md §2). */
+export function VerdictBadge({ verdict }: { verdict: string }) {
+  return <span className={`badge ${STATUS_CLASS[verdict] ?? "muted"}`}>{label(verdict)}</span>;
 }
 
 function label(s: string) {
   if (s === "CANCELED") return "Cancelled";
+  if (s === "PASSED_WITH_LIMITS") return "Passed with limits";
+  if (s === "NOT_COMPARED") return "Couldn't compare";
   return s.charAt(0) + s.slice(1).toLowerCase();
 }
 

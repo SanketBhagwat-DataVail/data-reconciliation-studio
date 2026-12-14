@@ -23,6 +23,8 @@ import re
 import zlib
 from datetime import UTC, datetime
 
+from recon_engine.verdicts import legacy_run_status
+
 # Lifecycle states of a job run (Jobs API RunLifeCycleState).
 WAITING = {"QUEUED", "PENDING", "BLOCKED", "WAITING_FOR_RETRY"}
 ACTIVE = WAITING | {"RUNNING", "TERMINATING"}
@@ -228,7 +230,9 @@ def merge_runs(
     seen = set()
     for s in summaries:
         job = by_id.get(str(s["run_id"]))
-        status, message = display_status(s.get("status"), job)
+        status, message = display_status(
+            legacy_run_status(s.get("status"), s.get("engine"), s.get("detail_complete")), job
+        )
         out.append(
             {
                 **s,

@@ -257,3 +257,7 @@ h3 { font-size: 15px; margin: 20px 0 8px; }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin: 8px 0 16px; }
 .pager .hint { margin-right: auto; }
 .is-loading { opacity: 0.55; transition: opacity 0.15s; }
+
+/* Verdicts */
+.badge.ok.limits { background: color-mix(in srgb, var(--ok-bg) 55%, var(--warn-bg)); }
+.compared { margin: 0 0 14px; font-size: 13px; }

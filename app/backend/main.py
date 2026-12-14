@@ -26,6 +26,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from recon_engine import verdicts as vd
 from recon_engine.governance import HIDDEN
 
 from . import checks_sql as sqlc
@@ -351,13 +352,19 @@ def get_run(run_id: str, ctx: User) -> dict:
     run, ref, definition = visible_run(ctx, run_id, warnings)
 
     checks = ctx.wh.query(
-        f"SELECT check_name, passed, observed, limit_value, unit, details"
-        f" FROM {table('recon_check_result')} WHERE run_id = :run_id",
+        # SELECT *: the verdict columns only exist once the runner or recon-setup added them.
+        f"SELECT * FROM {table('recon_check_result')} WHERE run_id = :run_id",
         {"run_id": run_id},
     )
     for c in checks:
+        c.pop("run_id", None)
+        c.pop("written_at", None)
         c["details"] = parse_json(c["details"])
+    # Runs from before verdicts existed get theirs derived the same way the runner does.
+    checks = vd.apply(checks, run.get("engine"), run.get("detail_complete"))
     checks.sort(key=lambda c: check_sort_key(c["check_name"]))
+    if run.get("status") in (vd.PASSED, vd.FAILED) and checks:
+        run["status"] = vd.run_verdict([c["verdict"] for c in checks])
 
     mismatches = ctx.wh.query(
         f"SELECT mismatch_type, column_name, count(*) AS rows,"
@@ -375,6 +382,7 @@ def get_run(run_id: str, ctx: User) -> dict:
     )
     status, message = rj.display_status(run["status"], job)
     run.update(
+        compared=vd.compared_line(run, run["config"]),
         status=status,
         error_message=run.get("error_message") or message,
         active=bool(job and job["active"]),

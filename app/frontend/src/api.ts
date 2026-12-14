@@ -75,6 +75,10 @@ export interface CheckRow {
   limit_value: number | null;
   unit: string | null;
   details: unknown;
+  /** PASSED | FAILED | NOT_COMPARED | PASSED_WITH_LIMITS */
+  verdict: string;
+  /** Reason (couldn't compare) or limits, if any. */
+  verdict_note: string | null;
 }
 
 export interface DifferenceGroup {
@@ -138,6 +142,8 @@ export interface RunDetail {
     target_version: number | null;
     engine_ref: string | null;
     config: unknown;
+    /** One line: tables, rows, key, filters, Delta versions, read time, engine. */
+    compared: string | null;
   };
   definition: Definition;
   checks: CheckRow[];

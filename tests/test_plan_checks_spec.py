@@ -4,7 +4,6 @@ from recon_engine.checks import (
     duplicate_check,
     mismatch_checks,
     missing_check,
-    overall_status,
     row_count_check,
     schema_check,
     skipped,
@@ -115,8 +114,7 @@ def test_mismatch_checks_and_status():
     out = mismatch_checks(10, 1000, {"amount": 10, "status": 0}, max_pct=1.0, sampled=False)
     assert [c.name for c in out] == ["rows_mismatched", "column:amount", "column:status"]
     assert all(c.passed for c in out)
-    assert overall_status(out + [skipped("x", "why")]) == "PASSED"
-    assert overall_status(out + [duplicate_check("target", 1, 1)]) == "FAILED"
+    assert skipped("x", "why").passed is None
 
 
 # ---------- lakebridge spec ----------
