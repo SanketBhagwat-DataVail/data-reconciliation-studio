@@ -45,6 +45,8 @@ resources:
               - ${var.catalog}
               - --results-schema
               - ${var.results_schema}
+              - --lakebridge-schema
+              - ${var.lakebridge_schema}
               - --src-path
               - ${workspace.file_path}/src
       environments:

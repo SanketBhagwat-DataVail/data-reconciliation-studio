@@ -46,6 +46,7 @@ The `recon-studio` Databricks App ([app/](app/)) shows reconciliations with thei
 
 **Investigating a run.** A run's page lists the columns with the most differences and every kind of difference (value differs, missing on either side, duplicate key) with its full count from the checks and the rows stored. Clicking one shows its rows, filterable by kind, column and an exact key value, 50 to a page. **Download CSV** exports the rows matching the filters (up to 100,000). Each run and each group says whether its stored rows are complete or a sample: Lakebridge stores up to the sample cap per kind of difference, so its per-column counts on a sampled run are lower bounds (shown as "≥"). DataComPy stores up to the cap per column, or everything with `full_detail`.
 
+- **Who sees results.** Reading results needs membership of the account group `recon-studio-users` (`SELECT` on the results schema). Stored difference values are behind a column mask: only `recon-studio-investigators` see them, everyone else sees `[hidden]`. Keys, columns and counts stay visible. The `recon-setup` job applies these grants, and the app explains a missing grant instead of failing. Operations are covered in [docs/RUNBOOK.md](docs/RUNBOOK.md).
 - **Identity.** Every read of results runs as the signed-in user (Databricks Apps user authorization, scope `sql`), so Unity Catalog grants apply. A reconciliation, and its runs, appear only if the user can `SELECT` both compared tables. The app tests this with a zero-row query as the user and caches the answer for 60 seconds.
 - **Running.** Every run is a run of the `recon-runner` job, under that job's own identity. The app's service principal can start and cancel its runs (`CAN_MANAGE_RUN`, an app resource). Before starting a run or saving a schedule, the app checks again, as the user, that they can read both tables and that the config is still valid against them. Nobody can use the runner's access to compare tables they can't read themselves.
 - **Schedules** are one small job per reconciliation (`[recon-studio] schedule: <name>`), owned by the app's service principal and shared read-only with whoever set it. Its only task is a Run Job task that starts `recon-runner` with the reconciliation's latest config, with `fail_on_breach=true` so that a failed check fails the job and its failure email goes out. Saving a new version moves the schedule to it. Change schedules in the app; edits made in Jobs are overwritten.
@@ -59,6 +60,7 @@ Build and deploy:
 ```bash
 python scripts/build_app.py          # frontend -> app/static, engine + example configs -> app/
 databricks bundle deploy --profile target
+databricks bundle run recon_setup --profile target    # grants, value mask, Lakebridge lock-down
 databricks bundle run recon_studio --profile target
 ```
 
@@ -124,10 +126,11 @@ Engine versions are pinned in the runner job environment: `datacompy>=1.3,<2` an
 ## Known limits and security notes
 
 - Lakebridge does not detect trailing-space differences, and it ignores duplicate join keys without any warning. The duplicate-key gate and DataComPy routing exist because of these gaps.
-- Lakebridge stores **raw, unmasked values** in its own metadata schema (`sandbox.recon_lakebridge`). Restrict that schema to the runner identity.
+- Lakebridge stores **raw, unmasked values** in its own metadata schema (`sandbox.recon_lakebridge`). `recon-setup` revokes every grant on it except the owner's (the runner identity). The catalog's owner and catalog-wide grants still reach it; in prod, `recon-setup` fails if such grants exist.
 - The runner job has automatic retries off (`disable_auto_optimization: true`): serverless otherwise retries a failed task, and a failed threshold would rerun the whole comparison. Use "Run again" for a transient error.
 - A schedule is checked against the user's grants when it is saved, not at each scheduled run. If that user later loses access, the schedule keeps running until someone changes or removes it.
 - Schedule jobs belong to the app's service principal. Deleting the app leaves them behind; remove them in Jobs.
-- Masked columns are hashed (SHA-256, unsalted) when the runner writes them, so the app and its CSV export never hold the raw value. An unsalted hash of a low-variety value (a status, a short code) can be reversed by guessing; mask columns whose values are hard to guess, and restrict `recon_mismatch` (column masks are M7).
+- Masked columns are hashed (SHA-256, unsalted) when the runner writes them, so the app and its CSV export never hold the raw value. An unsalted hash of a low-variety value (a status, a short code) can be reversed by guessing; the column mask on `recon_mismatch` (investigators only) is the protection for those.
 - CSV export: cells that start with `=`, `+`, `-`, `@`, tab or carriage return get a leading `'` so spreadsheets don't run them as formulas; plain numbers such as `-5` are left as they are. Each export is recorded in the audit log (`run.export`, with its filters and row count).
-- Not built yet: SQL Server sources, keyless row-hash checks in the runner, and hardening (M7).
+- Join keys are never masked: everyone in `recon-studio-users` can read `key_json`.
+- Not built yet: SQL Server sources and keyless row-hash checks in the runner.

@@ -23,6 +23,18 @@ variables:
   results_schema:
     description: Schema for normalized reconciliation results
     default: recon_results
+  lakebridge_schema:
+    description: Lakebridge's own metadata schema (raw values; restricted to the runner)
+    default: recon_lakebridge
+  users_group:
+    description: Account group that may read results (runs, checks, differences)
+    default: recon-studio-users
+  investigators_group:
+    description: Account group that also sees stored difference values
+    default: recon-studio-investigators
+  strict_catalog_check:
+    description: "\"true\": recon-setup fails if catalog-wide grants expose the Lakebridge schema"
+    default: "false"
   warehouse_id:
     description: SQL warehouse the app queries as the signed-in user
     default: 5c7c72ebf856f7c4
@@ -39,3 +51,19 @@ targets:
     default: true
     workspace:
       host: https://dbc-96494b8f-6b86.cloud.databricks.com
+
+  # Production: deploy as the deployment service principal itself (an OAuth M2M
+  # profile for the client's workspace). Bundles with an app cannot use run_as, so the
+  # deploying identity is the one the runner and recon-setup jobs run as, and it owns
+  # the results and Lakebridge schemas.
+  #   databricks bundle deploy -t prod --profile <prod-sp> --var warehouse_id=<id>
+  # See docs/RUNBOOK.md.
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: recon
+      results_schema: results
+      lakebridge_schema: lakebridge_meta
+      strict_catalog_check: "true"

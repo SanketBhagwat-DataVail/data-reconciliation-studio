@@ -42,6 +42,14 @@ def is_no_access(message: str) -> bool:
     return any(code in message for code in NO_ACCESS)
 
 
+def is_results_denied(message: str, catalog: str, schema: str) -> bool:
+    """The user lacks access to the results schema itself (not to a compared table)."""
+    if not is_no_access(message):
+        return False
+    flat = re.sub(r"[`'\"]", "", message).lower()
+    return f"{catalog}.{schema}".lower() in flat
+
+
 class AccessCache:
     """Per-user, per-table readability with a TTL."""
 

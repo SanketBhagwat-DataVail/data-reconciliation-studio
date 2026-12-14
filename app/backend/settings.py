@@ -19,6 +19,8 @@ class Settings:
     static_dir: Path
     access_ttl_s: int
     runner_job_id: int | None  # recon-runner job; None disables Run now and schedules
+    users_group: str = "recon-studio-users"
+    investigators_group: str = "recon-studio-investigators"
 
     def results_table(self, name: str) -> str:
         return f"`{self.results_catalog}`.`{self.results_schema}`.`{name}`"
@@ -38,4 +40,8 @@ def load() -> Settings:
         runner_job_id=int(os.environ["RECON_RUNNER_JOB_ID"])
         if os.environ.get("RECON_RUNNER_JOB_ID")
         else None,
+        users_group=os.environ.get("RECON_USERS_GROUP", "recon-studio-users"),
+        investigators_group=os.environ.get(
+            "RECON_INVESTIGATORS_GROUP", "recon-studio-investigators"
+        ),
     )

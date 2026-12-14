@@ -79,7 +79,7 @@ export function DefinitionsPage() {
         </a>
       </header>
       {load.state === "loading" && <Loading />}
-      {load.state === "error" && <ErrorState message={load.message} retry={retry} />}
+      {load.state === "error" && <ErrorState message={load.message} status={load.status} retry={retry} />}
       {load.state === "ready" && (
         <>
           <Warnings items={load.data.warnings} />
@@ -175,7 +175,7 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
         <Link to="/">Back to the list</Link>
       </Empty>
     ) : (
-      <ErrorState message={load.message} retry={retry} />
+      <ErrorState message={load.message} status={load.status} retry={retry} />
     );
   const { definition: d, versions, runs, schedule, can_run, warnings } = load.data;
   return (
@@ -431,7 +431,7 @@ export function RunPage({ runId }: { runId: string }) {
         <Link to="/">Back to the list</Link>
       </Empty>
     ) : (
-      <ErrorState message={load.message} retry={retry} />
+      <ErrorState message={load.message} status={load.status} retry={retry} />
     );
   const { run, definition: d, checks, differences, warnings } = load.data;
   const failed = checks.filter((c) => c.passed === false).length;

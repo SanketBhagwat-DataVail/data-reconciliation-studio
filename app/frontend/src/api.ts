@@ -94,6 +94,9 @@ export interface Differences {
   note: string;
   complete: boolean | null;
   masked_columns: string[];
+  /** What the column mask shows to users outside the investigators group. */
+  hidden_value: string;
+  investigators_group: string;
 }
 
 export interface DifferenceRow {

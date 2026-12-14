@@ -26,10 +26,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from recon_engine.governance import HIDDEN
+
 from . import checks_sql as sqlc
 from . import investigate as inv
 from . import runner_jobs as rj
-from .access import AccessCache, probe_sql, readable_tables
+from .access import AccessCache, is_results_denied, probe_sql, readable_tables
 from .runs import VersionIndex, attach, runs_query, tables_to_check
 from .settings import APP_ROOT, Settings, load
 from .store import Store, TokenSource, make_pool
@@ -155,8 +157,18 @@ app = FastAPI(title="Data Reconciliation Studio", lifespan=lifespan)
 
 
 @app.exception_handler(SqlError)
-async def sql_error(_: Request, e: SqlError) -> JSONResponse:
+async def sql_error(request: Request, e: SqlError) -> JSONResponse:
     log.warning("warehouse error: %s", e.message)
+    st: Settings = request.app.state.s.settings
+    if is_results_denied(e.message, st.results_catalog, st.results_schema):
+        return JSONResponse(
+            {
+                "detail": "You don't have access to reconciliation results"
+                f" ({st.results_catalog}.{st.results_schema}). Ask an administrator to add"
+                f" you to the {st.users_group} group."
+            },
+            status_code=403,
+        )
     return JSONResponse({"detail": f"SQL warehouse error: {e.message[:500]}"}, status_code=502)
 
 
@@ -382,6 +394,8 @@ def get_run(run_id: str, ctx: User) -> dict:
             ),
             "complete": complete,
             "masked_columns": config.get("masked_columns", []),
+            "hidden_value": HIDDEN,
+            "investigators_group": ctx.s.settings.investigators_group,
         },
         "warnings": warnings,
     }
@@ -641,7 +655,9 @@ def runner_job_id(ctx: UserCtx) -> int:
     return ctx.s.settings.runner_job_id
 
 
-def checked_version(ctx: UserCtx, definition_id: str, version: int | None) -> dict:
+def checked_version(
+    ctx: UserCtx, definition_id: str, version: int | None, purpose: str = "run"
+) -> dict:
     """The config version to run, after checking it again as the user.
 
     This is the grant check: the runner reads the tables with its own identity, so the
@@ -653,6 +669,17 @@ def checked_version(ctx: UserCtx, definition_id: str, version: int | None) -> di
         raise HTTPException(404, f"version {version} not found")
     report, _ = validate_config(ctx, json.loads(cv["config_text"]), False, definition_id)
     if not report["valid"]:
+        # Recorded: a refused run can mean someone tried to use the runner's access.
+        ctx.s.store.record(
+            ctx.user,
+            f"{purpose}.refused",
+            "definition",
+            definition_id,
+            {
+                "version": cv["version"],
+                "issues": [i["message"] for i in report["issues"] if i["severity"] == "error"][:20],
+            },
+        )
         raise HTTPException(
             422,
             {
@@ -788,7 +815,7 @@ def put_schedule(definition_id: str, body: ScheduleIn, ctx: User) -> dict:
         cron, tz, notify = rj.check_schedule(body.cron, body.timezone, body.notify)
     except rj.ScheduleError as e:
         raise HTTPException(422, str(e)) from e
-    cv = checked_version(ctx, definition_id, None)
+    cv = checked_version(ctx, definition_id, None, "schedule")
 
     def change(conn, current):
         try:

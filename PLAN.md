@@ -10,7 +10,9 @@
 | Phase 0 spike, SQL Server source (S2, S3 source side, S6) | ⏳ Blocked: waiting for a SQL Server instance from the team |
 | Cost (S8) | ⏳ Runtimes measured (about 1–1.5 min of serverless compute per 10M-row comparison); DBU figures still pending |
 | MVP M1–M6 | ✅ Built and verified on the live app (`recon-studio`) |
-| MVP M7 hardening | Next |
+| MVP M7 hardening | ✅ Built and verified in dev (results grants by account group, value mask, Lakebridge lock-down, error states, `prod` target, runbook). The 403 page for users without results access is unit-tested only |
+| Power BI connector (Phase 2, PB0–PB6) | **Feasibility checked** (EXECUTION_PLAN §4a): can be implemented for models without RLS. Models with RLS depend on proving XMLA from serverless. The trial capacity, app registration, secrets and serverless egress are verified |
+| Azure subscription | **None on the DatavailDEV account.** Blocks an F SKU after the trial ends (about 2027-02-12) and Azure SQL for S2/S6 |
 
 ## 2. Positioning (unchanged, now confirmed by the spike)
 
@@ -161,9 +163,9 @@ The intake connector queries both sides at that grain into staged Delta tables. 
 | Grant check at submission: both tables readable by the user, config re-validated | ✅ (M5) |
 | Expressions limited to the row: `select`, `read_files`, `secret`, `http_request`, `remote_query`, `ai_*` and reflection functions rejected; each one planned with `EXPLAIN` as the user | ✅ (M4) |
 | Masking at write; masked columns hashed in the CSV export; guard against formula injection | ✅ (M2/M6) |
-| Audit: config versions, runs, cancellations, exports | ✅ |
-| **`sandbox.recon_lakebridge` holds raw, unmasked values.** Restrict it to the runner identity | ⏳ M7 |
-| Column masks on `recon_mismatch`; a grants model for `sandbox.recon_results` (users need `SELECT` today) | ⏳ M7 |
+| Audit: config versions, runs, cancellations, refused runs and schedules, schedule changes, exports (reads: UC audit, as the user) | ✅ (M7 review) |
+| **`sandbox.recon_lakebridge` holds raw, unmasked values.** Restricted to the runner identity: `recon-setup` revokes every other direct grant. The catalog owner and catalog-wide grants still reach it; `strict_catalog_check` makes setup fail on them (on in prod) | ✅ (M7) |
+| Results readable by the account group `recon-studio-users`; stored values in `recon_mismatch` behind a column mask (`recon-studio-investigators` only, others see `[hidden]`); keys stay visible | ✅ (M7) |
 | No free-form custom SQL in v1; the AI layer only sees counts, column names and masked samples | Policy |
 
 ## 7. Phases
@@ -186,7 +188,7 @@ The intake connector queries both sides at that grain into staged Delta tables. 
 | M4 Configuration wizard with validation as the user | ✅ |
 | M5 Run now, live status, cancel, schedules, failure email | ✅ (receipt of the email not yet verified) |
 | M6 Investigation (hotspots, key search, sampled vs complete labels), CSV export up to 100k rows | ✅ (not yet committed) |
-| M7 Hardening: lock down the Lakebridge schema, column masks, results grants, UI error states, `prod` target, runbook | Next |
+| M7 Hardening: lock down the Lakebridge schema, column masks, results grants, UI error states, `prod` target, runbook | ✅ (dev; `prod` validated, not deployed) |
 | SQL Server source end to end | After S2 |
 | Keyless row-hash checks (Lakebridge `row`) | Not started |
 | Archive a definition from the app | Not started |
@@ -230,6 +232,7 @@ The intake connector queries both sides at that grain into staged Delta tables. 
 | How are measures with built-in logic (time intelligence, currency) compared? | **At the base measure** (user decision). Exceptions are decided per measure in the pilot (§5) |
 | What is the scope: databases only, or end to end? | **Any source to any target, end to end** (user decision): databases, files, lakehouse layers and BI semantic models (Qlik, Power BI, Tableau) on either side (§2, §5) |
 | How do we open the conversation? | Three discovery questions first, then a pitch tailored to the answers (§2) |
+| Grants model for the results schema? | **One account group** (user decision): `recon-studio-users` reads results; `recon-studio-investigators` also sees stored values (column mask). Applied by the `recon-setup` job (M7) |
 
 ### Open
 | # | Question | Owner | Blocks |
@@ -238,7 +241,6 @@ The intake connector queries both sides at that grain into staged Delta tables. 
 | 2 | DBU cost per comparison (`spike/s8_cost.sql`) | Us | S8 |
 | 3 | Legal review of the Databricks License (AS-IS, $1,000 liability cap) | Legal | First client engagement |
 | 4 | Confirm DataComPy's licence (Apache-2.0) | Us | First client engagement |
-| 5 | Grants model for `sandbox.recon_results`: who gets `SELECT`, and do we use a group? | Platform owner | M7 |
 | 6 | Which client or engagement for the pilot? | Leadership | Phase 2 priorities |
 | 7 | Client data-residency rules for stored mismatch values | Client | Masking defaults, retention |
 | 8 | Which LLM endpoint is approved for the AI layer? | Leadership / client | Phase 2 AI |

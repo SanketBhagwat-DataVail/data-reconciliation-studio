@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 
 // ---------- data loading ----------
 
@@ -78,18 +78,56 @@ export function Loading({ label = "Loading" }: { label?: string }) {
   );
 }
 
-export function ErrorState({ message, retry }: { message: string; retry?: () => void }) {
+export function ErrorState({
+  message,
+  status,
+  retry,
+}: {
+  message: string;
+  status?: number;
+  retry?: () => void;
+}) {
+  // 403: missing access, which retrying won't fix. 502: the warehouse or Jobs API failed.
+  const title =
+    status === 403
+      ? "You don't have access."
+      : status === 502
+        ? "A Databricks service did not answer as expected."
+        : "Could not load this page.";
   return (
     <div className="state state-error" role="alert">
-      <strong>Could not load this page.</strong>
+      <strong>{title}</strong>
       <span>{message}</span>
-      {retry && (
+      {retry && status !== 403 && (
         <button className="btn" onClick={retry}>
           Try again
         </button>
       )}
     </div>
   );
+}
+
+/** Last line of defence: a rendering bug shows a message instead of a blank page. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error) {
+    console.error(error);
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="state state-error" role="alert">
+        <strong>Something went wrong on this page.</strong>
+        <span className="mono small">{this.state.error.message}</span>
+        <button className="btn" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </div>
+    );
+  }
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {

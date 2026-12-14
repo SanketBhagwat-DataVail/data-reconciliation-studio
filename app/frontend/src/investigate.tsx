@@ -51,8 +51,14 @@ function keyText(keyJson: string | null) {
   }
 }
 
-function Value({ v }: { v: string | null }) {
+function Value({ v, hidden }: { v: string | null; hidden: Differences }) {
   if (v === null) return <span className="hint">null</span>;
+  if (v === hidden.hidden_value)
+    return (
+      <span className="badge muted" title={`Only members of ${hidden.investigators_group} see values`}>
+        hidden
+      </span>
+    );
   return (
     <span className="mono value" title={v}>
       {v}
@@ -240,7 +246,13 @@ export function Investigation({ runId, differences }: { runId: string; differenc
           Key search matches one key column's exact value. The download has the rows matching
           these filters (at most {num(EXPORT_MAX)}), with the values as stored.
         </p>
-        <DifferenceRows runId={runId} filter={filter} offset={offset} setOffset={setOffset} />
+        <DifferenceRows
+          runId={runId}
+          differences={differences}
+          filter={filter}
+          offset={offset}
+          setOffset={setOffset}
+        />
       </div>
     </>
   );
@@ -248,11 +260,12 @@ export function Investigation({ runId, differences }: { runId: string; differenc
 
 function DifferenceRows(props: {
   runId: string;
+  differences: Differences;
   filter: DifferenceFilter;
   offset: number;
   setOffset: (n: number) => void;
 }) {
-  const { runId, filter, offset, setOffset } = props;
+  const { runId, differences, filter, offset, setOffset } = props;
   const [load, retry] = useLoad(
     () => api.differences(runId, filter, offset, PAGE),
     [runId, filter.type, filter.column, filter.key, offset],
@@ -263,7 +276,7 @@ function DifferenceRows(props: {
     if (load.state === "ready") setShown(load.data);
   }, [load]);
 
-  if (load.state === "error") return <ErrorState message={load.message} retry={retry} />;
+  if (load.state === "error") return <ErrorState message={load.message} status={load.status} retry={retry} />;
   if (!shown) return <Loading label="Loading rows" />;
   const { rows, total } = shown;
   if (rows.length === 0)
@@ -275,8 +288,18 @@ function DifferenceRows(props: {
       </p>
     );
   const end = offset + rows.length;
+  const anyHidden = rows.some(
+    (r) => r.source_value === differences.hidden_value || r.target_value === differences.hidden_value,
+  );
   return (
     <div className={load.state === "loading" ? "is-loading" : undefined}>
+      {anyHidden && (
+        <p className="notice">
+          Values are hidden: only members of <span className="mono">{differences.investigators_group}</span>{" "}
+          see stored values. Keys, columns and counts are visible to everyone with access to results,
+          and downloads show values the same way.
+        </p>
+      )}
       <table className="grid rows">
         <thead>
           <tr>
@@ -294,10 +317,10 @@ function DifferenceRows(props: {
               <td className="mono">{r.column_name ?? "—"}</td>
               <td className="mono small">{keyText(r.key_json)}</td>
               <td>
-                <Value v={r.source_value} />
+                <Value v={r.source_value} hidden={differences} />
               </td>
               <td>
-                <Value v={r.target_value} />
+                <Value v={r.target_value} hidden={differences} />
               </td>
             </tr>
           ))}

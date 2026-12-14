@@ -196,7 +196,55 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Throttling budget for scheduled runs; documentation for the client's admin (tenant settings, workspace role, capacity).
 - **Done when:** the PLAN.md §6 security checklist passes for Power BI runs.
 
+**Docs check, 2026-12-14 (details in `spike/FINDINGS.md`):**
+- **`executeQueries` does not accept a service principal on models with RLS or SSO,** even though RLS would not filter it. PB0 must test the alternatives on an RLS model: XMLA as the service principal, or a dedicated Contributor user account.
+- INFO functions and DMVs are not available through `executeQueries`, so model metadata needs XMLA or the Fabric item-definition API.
+- The documented limits are 100k rows / 1M values / 15 MB per query and 120 requests a minute. These are now built into the connector code.
+
+### Feasibility check before implementation (2026-12-14)
+
+Every step of §4a, checked against the Microsoft docs and against the DatavailDEV tenant and the dev Databricks workspace.
+
+**Already in place:**
+| Item | State |
+|---|---|
+| Fabric + Power BI trial | Active on the user's DatavailDEV account. 59 days left (ends about 2027-02-12). Capacity `Trial-20261214T081735Z…`, Central India |
+| Workspace | `recon-pb0` (id `e7e5a1da-8c2a-4301-96f4-94342b269294`) on the trial capacity. **The service principal has not been added yet** (paused at the user's request) |
+| App registration | `recon-studio-pbi`, client ID `6b6cfe72-0234-4437-9ebb-9add4d034683`, single tenant. Client secret valid for 90 days |
+| Secrets | Databricks scope `recon-studio`: `pbi-tenant-id`, `pbi-client-id`, `pbi-client-secret` (cleaned; values checked without being printed) |
+| Probe job | `recon-spike-powerbi` (`spike/powerbi_spike.py`, `resources/powerbi_spike_job.yml`), deployed to dev |
+| Connector code | `src/recon_engine/connectors/powerbi.py`, plus 14 unit tests (DAX generation, parsing, paging, limits, HTTP client) |
+
+**Feasibility per step:**
+| Step | Feasible? | Evidence | Remaining risk |
+|---|---|---|---|
+| PB-P1 Service principal | ✅ Verified | Users can register apps; a token was issued for the Power BI API | The secret expires in 90 days; rotation is in PB6 |
+| PB-P2 Tenant settings | ✅ Mostly verified | The service principal called the Power BI REST API (`GET /groups`) and the Fabric API (`GET /workspaces`) from serverless: both returned HTTP 200, so service-principal API access is allowed **without an admin change** | The "Dataset Execute Queries REST API" setting is not visible to us; the first grid query confirms it. If it is off, we need the tenant admin |
+| PB-P3 Capacity and workspace | ✅ Verified (trial) | The workspace was created on the trial capacity | The trial is **for evaluation only and lasts 60 days**. An F SKU needs an **Azure subscription, and the account has none** |
+| PB-P3 Service principal as Contributor | ⚠️ Expected to work, not done | The "Add people" dialog accepts names or emails; the docs don't explicitly cover adding a service principal | Low. If the people picker cannot find the app, use the REST call `POST /groups/{id}/users` with `principalType: App` |
+| PB-P4 Sample model | ✅ Feasible | Power BI Desktop is installed. The Databricks connector works with a workspace on AWS; Import mode needs no gateway | Desktop signs in to two tenants: Databricks as datavail.com, Power BI as DatavailDEV. That's fine, but scheduled refresh in the service would need stored Databricks credentials (not needed for the spike) |
+| PB-P5 Network | ✅ Verified | Serverless reached `login.microsoftonline.com`, `api.powerbi.com` and `api.fabric.microsoft.com` | — |
+| PB0 Grid query (`executeQueries`) | ✅ Feasible on non-RLS models | Docs: works for service principals; limits are 100k rows / 1M values / 15 MB, 120 requests a minute | It needs a published model to prove it end to end |
+| PB0 Models **with RLS** | ❌ **Not with `executeQueries`** | Docs: service principals "aren't supported for datasets with RLS … or SSO" | **The main design risk.** The alternatives: (a) XMLA as the service principal. Python on Linux has no ADOMD client, so it needs .NET ADOMD (the .NET Core package) through pythonnet on serverless, or a small .NET service; neither is proven yet. (b) A real Contributor user account. Password sign-in is deprecated and blocked by MFA, so it is not recommended. **Decision for the spike: prove (a). If it fails, the MVP supports models without RLS only and documents the limit** |
+| PB0 Model metadata | ⚠️ Not via `executeQueries` | Docs: INFO functions and DMVs are not supported | Use the Fabric item-definition API (TMDL) or XMLA DMVs. The Fabric API already accepts the service principal |
+| PB0 UC HTTP connection for credentials | ❓ Unverified | — | The fallback is already working: secret scope plus an allow-list in the app |
+| PB1 Config v2 | ✅ Feasible | A code change only; `ReconConfig` is pydantic with a version field | Keep the `content_hash()` of v1 configs stable (tested) |
+| PB2 Connector (DAX, paging, evidence) | ✅ Feasible | The pure parts are built and tested; the refresh-history API exists | `SUMMARIZECOLUMNS` drops all-blank rows, which `blank_equals_zero` handles |
+| PB3 Runner staging + DataComPy | ✅ Feasible | The runner and DataComPy are proven (M2, S7); grids are small | — |
+| PB4 Wizard | ✅ Feasible | The app's wizard pattern exists (M4) | Listing workspaces and models runs as the service principal, so the app needs its own allow-list (PB0 decision) |
+| PB5 Results and evidence | ✅ Feasible | The investigation screens exist (M6) | — |
+| PB6 Hardening | ✅ Feasible | — | Throttling: the service principal counts as one "user" for the 120 requests a minute, shared by all scheduled runs |
+
+**Blockers outside this plan:**
+1. **No Azure subscription.** This blocks an F SKU after the trial, and Azure SQL for the SQL Server spike (S2/S6). It must be raised with the team.
+2. **The trial ends about 2027-02-12.** PB0 to PB3 must finish before then, or a paid capacity must be in place by then.
+3. **Execute Queries tenant setting.** Most likely on; the first query proves it. If it is off, the DatavailDEV Fabric admin must enable it.
+
+**Verdict:** the Power BI plan can be implemented as written for **models without RLS**. RLS models depend on proving XMLA from serverless, the first task of PB0. Everything else is either verified or a normal build step.
+
 ### Open items to close in PB0
+- The access path for models with RLS (see above): prove XMLA as the service principal first.
+- Add the service principal to `recon-pb0` as Contributor (paused here; it is the first step of implementation).
 - `executeQueries` limits and throttling (PLAN.md §8, item 15).
 - The access model: UC HTTP connection versus secret scope plus an app allow-list.
 - Whether XMLA is needed at all.
@@ -259,6 +307,17 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
   - Rows: `GET /api/runs/{id}/differences` (kind, column, exact key value on any key column; parameterized SQL; 50 per page, max 200). Access is the same as the run page: 404 unless the user can read both tables.
   - Export: `GET /api/runs/{id}/differences.csv` with the same filters, streamed in pages of 10,000, at most 100,000 rows; values as stored (masked columns hashed); formula-injection guard; audit `run.export`.
   - Verified on the live app: run 605982543182670 (Lakebridge, complete): `amount` key 1000002 found, CSV of `amount` = 10,000 rows, full export 54,995 rows (9.6 MB, 9 s) with `customer_name` hashed in missing-row payloads; run 264527875943920 (Lakebridge, sampled): `amount` ≥ 10,000 and the other columns marked Sample; gate run 461171619649868 reports complete. UI in a browser: hotspot click → rows, key search `1004` → 1 row and a matching CSV link, Clear, paging (51–100 of 34,894).
+
+**2026-12-14**
+- **M7 ✅ (dev)**: hardening.
+  - Grants model (user decision): account groups `recon-studio-users` (USE CATALOG, and USE SCHEMA/SELECT/EXECUTE on the results schema) and `recon-studio-investigators`. `recon_mismatch.source_value`/`target_value` carry a column mask (`mismatch_value_mask`): investigators see stored values, everyone else `[hidden]`, NULL stays NULL. Keys stay visible.
+  - New job `recon-setup` (`jobs/recon_setup.py`, rules in `src/recon_engine/governance.py`): creates the results tables, applies the grants and mask, revokes every direct grant on the Lakebridge schema and its tables except the owner's, and reports catalog-wide read grants (fails on them when `strict_catalog_check` is true, the prod default). Idempotent; run after each deploy.
+  - Found: groups created with the workspace SCIM API are workspace-local and Unity Catalog rejects them (`PRINCIPAL_DOES_NOT_EXIST`). Account groups can be created by a workspace admin through the workspace's account SCIM proxy (`/api/2.0/account/scim/v2/Groups`). A new membership took over 10 minutes to show in `is_account_group_member`.
+  - App: a missing results grant returns 403 naming the group, instead of a 502 warehouse error; error titles per status; an error boundary per page; `[hidden]` values shown as a badge with a note. Audit review: added `run.refused` and `schedule.refused` (validation as the user refused); the full list is in `docs/RUNBOOK.md` §7.
+  - Bundle: the app's runtime config moved from `app/app.yaml` into `resources/app.yml` (`config`), so it follows the target's variables. New `prod` target (`mode: production`, catalog `recon`): deployed as the deployment service principal itself, because bundles with an app cannot use `run_as`. `bundle validate -t prod` passes; not deployed (no prod workspace yet). The runner now gets `--lakebridge-schema` from the bundle.
+  - Runbook: `docs/RUNBOOK.md` (deployment, access requests, incidents, security operations, audit, engine upgrades).
+  - Verified in dev: `recon-setup` applied the grants and the mask (Lakebridge schema: no extra grants to revoke; catalog owner is `_workspace_admins_sandbox`, reported). A non-investigator sees `[hidden]` (and NULL where a side is missing); after joining `recon-studio-investigators`, the same rows show values, with `customer_name` still hashed. A new run (497901971971788, Lakebridge) wrote its results to the masked table without errors (delete + append).
+  - Not verified live: the 403 page for a user without results access (unit-tested; creating a temporary principal for it was not done). Dev group membership: `sanket.bhagwat@datavail.com` is in `recon-studio-investigators`; `recon-studio-users` has no members yet (dev access comes from owning the schema).
 
 ## 7. First execution session (proposed)
 

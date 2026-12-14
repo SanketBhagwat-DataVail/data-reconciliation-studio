@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import { DefinitionPage, DefinitionsPage, RunPage } from "./pages";
 import "./styles.css";
+import { ErrorBoundary } from "./ui";
 import { WizardPage } from "./wizard";
 
 function useHashPath(): string {
@@ -53,7 +54,9 @@ function App() {
         {user && <span className="user">{user}</span>}
       </header>
       <main>
-        <Route path={path} />
+        <ErrorBoundary key={path}>
+          <Route path={path} />
+        </ErrorBoundary>
       </main>
     </>
   );
