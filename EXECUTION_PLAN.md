@@ -27,6 +27,7 @@ data-reconciliation-studio/
 │  ├─ runners/lakebridge.py       # ReconConfig -> Lakebridge config -> TriggerReconService
 │  ├─ runners/datacompy.py        # ReconConfig -> SparkSQLCompare -> ReportData
 │  ├─ adapters/                   # engine output -> normalized Delta schema
+│  ├─ connectors/                 # intake connectors (Phase 2): base contract, powerbi.py, files
 │  ├─ routing.py                  # engine routing rule
 │  └─ type_map.py                 # SQL Server -> Databricks type/collation rules
 ├─ jobs/recon_runner.py           # Job entry point: (config_version_id) -> run -> write results
@@ -103,12 +104,110 @@ Each slice runs end to end (config → run → result visible) before the next o
 
 Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client report, Genie + AI narrative, Teams, trends (Phase 2); sign-off, rule library, ServiceNow/Jira, templates (Phase 3).
 
+**Any-source intake (PLAN.md §5):**
+- Phase 2: the intake-connector framework, file sources (CSV, Excel, Parquet, JSON, QVD), and the **Power BI connector with measure checks** (§4a).
+- Phase 3: application sources (Lakeflow Connect), Qlik Sense, QlikView and Tableau. These reuse the same connector contract.
+
+## 4a. Phase 2 — Power BI connector and measure checks
+
+**Goal:** reconcile a business measure between a Power BI / Fabric semantic model and Databricks, or between two Power BI models, at an agreed grain. For example: Revenue by Month × Region, Power BI against Databricks Gold.
+
+**Decided rules (PLAN.md §5, §8):**
+- Power BI is the first BI tool.
+- We provide the service principal, the tenant settings and the Premium/Fabric capacity.
+- Queries run **unfiltered**, as the service principal with a workspace role above Viewer, so RLS does not apply.
+- Measures with built-in logic are compared at their **base measure**; exceptions are decided per measure in the pilot.
+
+**Approach:** the connector queries the measure grid from each side into a staged Delta table. The existing runner then compares the two grids with DataComPy, using the dimension columns as the key and a tolerance per measure. No engine changes.
+
+### Prerequisites (we provide them)
+| # | Item | Notes |
+|---|---|---|
+| PB-P1 | Entra ID app registration (service principal) with a client secret or certificate | Secret stored in a Databricks secret scope, or in a UC connection if PB2 confirms it works |
+| PB-P2 | Tenant settings: service principals allowed to use Power BI/Fabric APIs; "Dataset Execute Queries REST API" enabled; XMLA read enabled (fallback path) | Tenant admin, scoped to a security group containing the service principal |
+| PB-P3 | Test workspace on **Premium/Fabric capacity**, service principal added as **Contributor** | Contributor is the lowest role that bypasses RLS (RLS applies to Viewers only) |
+| PB-P4 | Sample semantic model `recon_orders_demo` built on `sandbox.recon_test.orders_target`, with base measures (`Sales Amount`, `Order Count`) and one time-intelligence measure (`Sales YTD`) | Seeded differences come from the existing manifest |
+| PB-P5 | Outbound network from serverless and the app to `login.microsoftonline.com` and `api.powerbi.com` | Check serverless egress or network policies |
+
+### Slices (about 4–5 weeks), in build order
+
+#### PB0. Connector spike (week 1), go/no-go for the design
+- From a serverless job: get a token (client credentials), list workspaces, models, tables, columns and measures, and run `SUMMARIZECOLUMNS` queries through the **`executeQueries` REST API**.
+- Measure and confirm the facts we have not verified yet:
+  - limits per query (rows, values, response size) and throttling (429 responses);
+  - response shape: `Table[Column]` names, types, BLANK as null;
+  - behaviour on Import and DirectQuery models;
+  - whether `INFO.*` DAX functions work for metadata;
+  - whether a UC HTTP connection can hold the OAuth M2M credentials. If it can, `USE CONNECTION` grants can gate users.
+- XMLA: confirm whether it is needed at all. From Linux/Python there is no ADOMD client, so it is a fallback only if `executeQueries` limits block real grids.
+- Check that RLS does not apply to the Contributor service principal: compare totals against a Viewer test identity on a model with one RLS role.
+- **Done when:** a findings section in `spike/FINDINGS.md` records the limits, the response mapping, the access model chosen (UC connection or secret scope plus an app allow-list), and a go/no-go for `executeQueries` as the primary path.
+
+#### PB1. Config contract (week 1–2)
+- `ReconConfig` **schema version 2**: each side becomes a discriminated union.
+  - `TableSide`: the current `TableRef`.
+  - `PowerBIModelSide`: `connection`, `workspace_id`, `dataset_id`, plus the measures and dimensions to query.
+- A new top-level **`measure_check`** block:
+  - `dimensions`: pairs of {source column, target column, alias}; the aliases become the join key;
+  - `measures`: pairs of {source measure or SQL aggregate, target measure or SQL aggregate, alias, `abs_tol`, `rel_tol`};
+  - `blank_equals_zero` (default true).
+- The Databricks side of a measure check is a table plus SQL aggregate expressions, validated like transforms. It can also be a metric view.
+- v1 configs keep loading unchanged; `config_version` rows are never rewritten.
+- **Done when:** unit tests cover parsing, validation, the v1 → v2 round trip and `content_hash()` stability for v1 configs.
+
+#### PB2. Power BI connector (weeks 2–3)
+- `src/recon_engine/connectors/base.py`: the contract `fetch(side, grain, run_id) -> staged table + evidence`, shared by all future connectors.
+- `src/recon_engine/connectors/powerbi.py`:
+  - token handling and the REST client, with retries and backoff on 429;
+  - DAX generation: `EVALUATE SUMMARIZECOLUMNS(<dims>, "<alias>", [<measure>], …)`, with **no filters**. Names are checked against the model metadata and escaped (`]` → `]]`, `'` → `''`). A free-form DAX string is never accepted;
+  - **paging:** split the query by the values of the first dimension when a grid exceeds the PB0 limit; fail with a clear "use a coarser grain" error if a single slice still exceeds it;
+  - type normalisation: dates, decimals, BLANK. Because `SUMMARIZECOLUMNS` drops rows where every measure is blank, `blank_equals_zero` decides how a missing row is read.
+- Evidence recorded per side: DAX text, service principal id, workspace and model ids, **the model's last refresh time** (from the refresh history API), query time and row count.
+- **Done when:** unit tests cover DAX generation and escaping, response parsing and paging (recorded API responses), and an integration test fetches `recon_orders_demo` into Delta.
+
+#### PB3. Runner: staging and measure compare (week 3)
+- Runner step `stage`: for each non-table side, call the connector. Results go to `sandbox.recon_staging.<run_id>_<side>`, kept for the same retention period as the results.
+- Databricks side of a measure check: run the generated `SELECT <dims>, <aggregates> … GROUP BY <dims>` into staging too, so both grids are frozen at the same moment.
+- Route measure checks to DataComPy, with key = dimension aliases and tolerance per measure. The adapter writes the normal `recon_check_result` and `recon_mismatch` rows: kind `measure_mismatch`, the key, the measure alias, both values, the difference and the percentage. Grid rows missing on either side are reported as missing-in-source / missing-in-target.
+- The run summary stores the evidence from both sides; masking applies to staged grids as it does to other results.
+- **Done when:** an integration test against `recon_orders_demo` matches SQL ground truth, for both Databricks ↔ Power BI and Power BI ↔ Power BI (the model compared with itself gives 0 differences). `Sales YTD` compared as a base measure confirms the rule.
+
+#### PB4. Wizard: Power BI side and measure check (weeks 3–4)
+- A new side type, "Power BI semantic model": pick the connection, then the workspace, then the model. Workspaces and models are listed through the service principal and only shown to users allowed by the PB0 access model.
+- A measure-check step:
+  - pick the measures on each side (Power BI measures from the metadata; SQL aggregates on Databricks);
+  - map the dimensions (auto-match by name or similar name);
+  - choose the grain;
+  - set a tolerance per measure.
+  
+  Measures that look like time intelligence (names such as YTD/MTD/PY, or `DATESYTD`/`SAMEPERIODLASTYEAR` in their definition when it can be read) show a hint to use the base measure.
+- Validation: names exist in the model; a test query runs with a 1-row preview on each side; a grid-size estimate warns before the paging limit.
+- **Done when:** a non-technical user creates and saves a Power BI ↔ Databricks measure check without writing DAX or SQL.
+
+#### PB5. Results and evidence in the app (week 4)
+- The run page shows a measure-grid view: differences by dimension value and measure, hotspots by dimension, and filter by measure.
+- An evidence panel shows the DAX and SQL queries, the identity, the model's last refresh time, the Delta version and the query times. It is also included in the CSV export.
+- Access rule: a run is visible only if the user can read the Databricks side, **and** has access to the Power BI connection under the PB0 access model. Fail closed.
+- **Done when:** the pilot-style demo (Sales Amount by Month × Region, seeded differences) can be shown end to end on the live app.
+
+#### PB6. Hardening (week 5)
+- Rotation runbook for the service-principal secret; audit events for connection use and staged-grid access.
+- Contract test on recorded `executeQueries` responses, so the build fails if the response shape drifts.
+- Throttling budget for scheduled runs; documentation for the client's admin (tenant settings, workspace role, capacity).
+- **Done when:** the PLAN.md §6 security checklist passes for Power BI runs.
+
+### Open items to close in PB0
+- `executeQueries` limits and throttling (PLAN.md §8, item 15).
+- The access model: UC HTTP connection versus secret scope plus an app allow-list.
+- Whether XMLA is needed at all.
+
 ## 5. Decisions needed now
 
 1. **Dev workspace:** ✅ `target` profile, https://dbc-96494b8f-6b86.cloud.databricks.com (workspace 7474645607548631, AWS).
 2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB?
 3. **Lakebase availability:** ✅ project `recon-studio` created (production branch, 0.5–1 CU, scales to zero after 5 minutes).
 4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
+5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal) and compare base measures; exceptions are decided per measure in the pilot.
 
 ## 6. Progress log
 
@@ -155,6 +254,11 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
   - Verified on the live app: Run now → Starting → Running → Failed (10 of 12 checks, same as the data); same request key returns the same run; cancel (Cancelled, and 409 on a finished run, 404 on an unknown one); schedule fired at 13:48 UTC, the runner failed on the thresholds, the schedule job failed (which sends the failure email), and the run shows in history as started by the schedule. After the retry fix, a scheduled run makes exactly one attempt. UI checked in a browser (Run now, live status, cancel, schedule form and panel, list page schedule column).
   - Not verified here: receipt of the failure email (sent by Databricks Jobs to the address on the schedule).
   - `orders_ui_demo` keeps a paused daily schedule as a demo (job `[recon-studio] schedule: orders_ui_demo`).
+- **M6 ✅**: investigation and export on the run page.
+  - Groups: each (kind, column) of stored differences with its full count from the run's checks, rows stored, and "All stored" / "Sample". A run without the completeness flag (e.g. stopped at the duplicate-key gate) takes it from its groups. Column hotspots, ranked by full count. The engine-specific note explains sampling (Lakebridge: per-column counts on a sampled run are lower bounds).
+  - Rows: `GET /api/runs/{id}/differences` (kind, column, exact key value on any key column; parameterized SQL; 50 per page, max 200). Access is the same as the run page: 404 unless the user can read both tables.
+  - Export: `GET /api/runs/{id}/differences.csv` with the same filters, streamed in pages of 10,000, at most 100,000 rows; values as stored (masked columns hashed); formula-injection guard; audit `run.export`.
+  - Verified on the live app: run 605982543182670 (Lakebridge, complete): `amount` key 1000002 found, CSV of `amount` = 10,000 rows, full export 54,995 rows (9.6 MB, 9 s) with `customer_name` hashed in missing-row payloads; run 264527875943920 (Lakebridge, sampled): `amount` ≥ 10,000 and the other columns marked Sample; gate run 461171619649868 reports complete. UI in a browser: hotspot click → rows, key search `1004` → 1 row and a matching CSV link, Clear, paging (51–100 of 34,894).
 
 ## 7. First execution session (proposed)
 
