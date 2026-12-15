@@ -17,15 +17,15 @@
 
 **Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
-**Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike and type registry (C0–C1).
-**Next:** Phase 1b, the **Connections** screen (C2–C5: credentials set up and tested in the app, no code per new source), with SQL Server as its first real connection and the S6 collation tests; then the rest of Phase 2a, Power BI measure checks (PB3–PB6). All of it should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
+**Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike, type registry, admin screen and connection test (C0–C3).
+**Next:** Phase 1b, the rest of **Connections** (C4–C5: access granted from the app and the first real comparison through it, no code per new source), with SQL Server as its first real connection and the S6 collation tests; then the rest of Phase 2a, Power BI measure checks (PB3–PB6). All of it should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
 
 ## 1. Status
 
 | Area | Status |
 |---|---|
 | Phase 0 spike, Databricks → Databricks | **Go (provisional).** Both engines correct against the seeded differences at 10M rows |
-| Connections screen (Phase 1b, C0–C5) | **In progress.** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI), C2 ✅ (the screen: add, edit/rotate, archive, as the signed-in admin). Next: C3, test connection |
+| Connections screen (Phase 1b, C0–C5) | **In progress.** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI), C2 ✅ (the screen: add, edit/rotate, archive, as the signed-in admin), C3 ✅ (test connection, with the failing layer named). Next: C4, grants and the wizard |
 | Phase 0 spike, SQL Server source (S2, S3 source side, S6) | **S2 ✅ (2026-12-15)** against a stand-in: a **Fabric SQL database** (`recon_test` in `recon-pb0`, Azure SQL engine, collation `SQL_Latin1_General_CP1_CI_AS`) read from serverless through a UC SQL Server connection signed in as the service principal `recon-studio-pbi`. S3 source side and S6 ⏳ next. The stand-in lives on the Fabric trial (ends about 2027-02-12) |
 | Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
 | MVP M1–M7 | ✅ Built and verified in dev, **merged to `main`** with the four verdicts (pull requests up to #4). PB0–PB2 and C0–C1 are on `pb0-powerbi-spike`, not yet merged. `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
@@ -306,7 +306,9 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 - Admin Connections screen: add, edit and rotate credentials, test, grant `USE CONNECTION`, create the foreign catalog for databases.
 - Wizard lists only the connections the user can use.
 - ✅ C0 spike: connections, foreign catalogs, grants and tests all run as the signed-in admin; the connection holds the secret.
-- ✅ C1 connection type registry (SQL Server, Power BI); next C2, the screen.
+- ✅ C1 connection type registry (SQL Server, Power BI).
+- ✅ C2 admin Connections screen: add, edit and rotate (Unity Catalog requires the secret again on every edit), archive and restore, as the signed-in admin.
+- ✅ C3 test connection: runs on save and on demand; a SQL Server failure is narrowed to host name, port or database sign-in. Next C4, grants and the wizard.
 - **Done when** a SQL Server instance is connected, tested and compared entirely through the app (S2 is already proven by CLI; C5 repeats it through the app and runs S3/S6).
 - Slices C0–C5 in EXECUTION_PLAN §3a.
 
@@ -399,7 +401,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | BI APIs differ per tool and change over time | One connector contract; each connector is isolated and tested against a fixed sample model |
 | Measure differences caused by model logic, not data | Unfiltered queries as a service principal not subject to RLS; base measures by default, exceptions agreed per measure in the pilot; query and identity recorded with each run |
 | The service principal sees all the data in the model | Least-privilege workspace role, the secret held in the UC connection (`USE CONNECTION` grants), grids stay in memory; only masked mismatch records are stored |
-| The Fabric trial ends (about 2027-02-12) before C2–C5, S6 and PB3–PB6 are done; the SQL Server stand-in and the Power BI capacity go with it | Run S6 early in C5. Agree with the owner of the `MySQL-Team` subscription (§1) to use it; that removes the hard deadline. An F2 capacity and an Azure SQL database (proposed) can replace the trial items before it ends; move the model and test data across before about 2027-02-12 |
+| The Fabric trial ends (about 2027-02-12) before C3–C5, S6 and PB3–PB6 are done; the SQL Server stand-in and the Power BI capacity go with it | Run S6 early in C5. Agree with the owner of the `MySQL-Team` subscription (§1) to use it; that removes the hard deadline. An F2 capacity and an Azure SQL database (proposed) can replace the trial items before it ends; move the model and test data across before about 2027-02-12 |
 | Scope creep from "any source" | Add connectors in order of client demand; the core engine and UI stay unchanged |
 
 ## Go-to-market

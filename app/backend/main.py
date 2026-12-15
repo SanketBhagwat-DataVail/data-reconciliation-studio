@@ -434,6 +434,31 @@ def archive_connection(name: str, ctx: User, restore: bool = False) -> dict:
     return get_connection(name, ctx)
 
 
+@app.post("/api/connections/{name}/test")
+def test_connection(name: str, ctx: User) -> dict:
+    """Run the type's probe as the signed-in admin (C3), keep the result, audit it."""
+    from . import connection_test
+    from . import connection_types as ct
+
+    _connection_admin(ctx)
+    view = get_connection(name, ctx)
+    ctype = ct.type_of(_connection_info(ctx, name))
+    if ctype is None:
+        raise HTTPException(
+            400, "This connection isn't managed by the app, so the app can't test it."
+        )
+    if ctype.foreign_catalog and not view.get("catalog"):
+        result = connection_test.TestResult(
+            False, "The connection has no catalog. Save it again to create one."
+        )
+    else:
+        result = connection_test.run(ctype.key, name, view["values"], ctx.wh.query)
+    ctx.s.store.connection_tested(
+        name, ctype.key, ctx.user, result.ok, result.message, result.to_dict()
+    )
+    return result.to_dict()
+
+
 @app.get("/api/connection-types")
 def connection_types(ctx: User) -> list[dict]:
     """The connection types the Connections screen can create (C1 registry): form fields,

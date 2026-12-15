@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
   ApiError,
   type ConnectionField,
+  type ConnectionTestResult,
   type ConnectionTypeSchema,
   type ConnectionView,
 } from "./api";
@@ -136,6 +137,21 @@ function ConnectionForm({
   const [error, setError] = useState<{ message: string; status?: number } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [view, setView] = useState<ConnectionView | null>(existing);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<ConnectionTestResult | null>(null);
+
+  const runTest = async (conn: string) => {
+    setTesting(true);
+    setTest(null);
+    try {
+      setTest(await api.testConnection(conn));
+    } catch (e) {
+      const err = e as ApiError;
+      setTest({ ok: false, message: err.message, steps: [], seconds: 0 });
+    } finally {
+      setTesting(false);
+    }
+  };
 
   const pickType = (k: string) => {
     setTypeKey(k);
@@ -160,6 +176,8 @@ function ConnectionForm({
         return next;
       });
       setView(saved);
+      if (existing) void runTest(saved.name);
+      // A new connection opens its own page, which runs the test (see below).
       if (!existing) window.location.hash = `#/connections/${encodeURIComponent(saved.name)}?saved=1`;
     } catch (e) {
       const err = e as ApiError;
@@ -186,6 +204,13 @@ function ConnectionForm({
   };
 
   const saved = new URLSearchParams(window.location.hash.split("?")[1] ?? "").has("saved");
+  const autoTested = useRef(false);
+  useEffect(() => {
+    if (saved && existing?.managed && !autoTested.current) {
+      autoTested.current = true;
+      void runTest(existing.name);
+    }
+  }, [saved, existing]);
 
   return (
     <>
@@ -270,11 +295,59 @@ function ConnectionForm({
               {view.archived_at ? "Restore" : "Archive"}
             </button>
           )}
-          <span className="hint">The test runs after it is saved (coming in the next step).</span>
+          {view?.managed && (
+            <button className="btn" disabled={busy || testing} onClick={() => runTest(view.name)}>
+              {testing ? "Testing…" : "Test connection"}
+            </button>
+          )}
+          {!existing && <span className="hint">The connection is tested when it is saved.</span>}
         </div>
+        <TestOutcome testing={testing} test={test} last={view?.last_test ?? null} />
       </section>
     </>
   );
+}
+
+function TestOutcome({
+  testing,
+  test,
+  last,
+}: {
+  testing: boolean;
+  test: ConnectionTestResult | null;
+  last: ConnectionView["last_test"];
+}) {
+  if (testing)
+    return (
+      <p className="state" role="status">
+        Testing the connection… this can take up to a minute while the warehouse starts.
+      </p>
+    );
+  if (test)
+    return (
+      <div className="state" role={test.ok ? "status" : "alert"}>
+        <p>
+          <span className={`badge ${test.ok ? "ok" : "bad"}`}>{test.ok ? "Connected" : "Failed"}</span>{" "}
+          {test.message}
+        </p>
+        {test.steps.length > 0 && (
+          <ul className="small">
+            {test.steps.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  if (last)
+    return (
+      <p className="small">
+        Last test {when(last.at)}:{" "}
+        <span className={`badge ${last.ok ? "ok" : "bad"}`}>{last.ok ? "Connected" : "Failed"}</span>{" "}
+        {last.message}
+      </p>
+    );
+  return null;
 }
 
 function FieldInput({

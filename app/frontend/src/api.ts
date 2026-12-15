@@ -265,6 +265,14 @@ export interface ConnectionView {
   catalog?: string | null;
 }
 
+export interface ConnectionTestResult {
+  ok: boolean;
+  message: string;
+  /** What the test got through, in order, e.g. "Host name found". */
+  steps: string[];
+  seconds: number;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -322,6 +330,8 @@ export const api = {
       `/api/connections/${encodeURIComponent(name)}/archive${restore ? "?restore=true" : ""}`,
       {},
     ),
+  testConnection: (name: string) =>
+    post<ConnectionTestResult>(`/api/connections/${encodeURIComponent(name)}/test`, {}),
   definitions: () =>
     get<{ definitions: DefinitionListItem[]; warnings: string[] }>("/api/definitions"),
   definition: (id: string) =>

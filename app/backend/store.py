@@ -382,6 +382,22 @@ class Store:
                 )
             self.audit(conn, actor, action, "connection", name, details)
 
+    def connection_tested(
+        self, name: str, ctype: str | None, actor: str, ok: bool, message: str, details: dict
+    ) -> None:
+        """Keep the latest test result and audit every test. No secrets in `details`."""
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute(
+                "INSERT INTO recon.connection_meta (name, type, last_test_at, last_test_ok,"
+                " last_test_message, updated_by) VALUES (%s, %s, now(), %s, %s, %s)"
+                " ON CONFLICT (name) DO UPDATE SET type = COALESCE(EXCLUDED.type,"
+                " recon.connection_meta.type), last_test_at = now(),"
+                " last_test_ok = EXCLUDED.last_test_ok,"
+                " last_test_message = EXCLUDED.last_test_message",
+                (name, ctype, ok, message, actor),
+            )
+            self.audit(conn, actor, "connection.test", "connection", name, details)
+
 
 def _schedule_out(r: dict) -> dict:
     return {
