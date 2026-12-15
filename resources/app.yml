@@ -26,6 +26,10 @@ resources:
       # Data is read as the signed-in user (Unity Catalog applies their grants).
       user_api_scopes:
         - sql
+        # Connections screen (Phase 1b): the UC connections and catalogs REST APIs as the
+        # signed-in admin (C0 verified). Secrets have no user scope (C0).
+        - catalog.connections
+        - catalog.catalogs
       resources:
         - name: sql-warehouse
           sql_warehouse:

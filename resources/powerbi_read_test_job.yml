@@ -1,0 +1,28 @@
+resources:
+  jobs:
+    recon_powerbi_read_test:
+      name: recon-powerbi-read-test
+      description: "PB2: read recon_orders_demo through the connector and the UC connection, compare with Spark SQL"
+      max_concurrent_runs: 1
+      parameters:
+        - name: workspace_id
+          default: e7e5a1da-8c2a-4301-96f4-94342b269294
+        - name: dataset_id
+          default: a53b02cc-42f3-4259-bad0-af20b8bc30ea
+      tasks:
+        - task_key: read
+          environment_key: base
+          disable_auto_optimization: true
+          spark_python_task:
+            python_file: ../tests/integration/powerbi_read.py
+            parameters:
+              - --src-path
+              - ${workspace.file_path}/src
+              - --workspace-id
+              - "{{job.parameters.workspace_id}}"
+              - --dataset-id
+              - "{{job.parameters.dataset_id}}"
+      environments:
+        - environment_key: base
+          spec:
+            environment_version: "4"

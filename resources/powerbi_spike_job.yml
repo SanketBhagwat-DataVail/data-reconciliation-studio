@@ -1,0 +1,36 @@
+resources:
+  jobs:
+    recon_spike_powerbi:
+      name: recon-spike-powerbi
+      description: "Spike PB0: Power BI service-principal access from serverless"
+      max_concurrent_runs: 1
+      parameters:
+        - name: workspace_id
+          default: ""
+        - name: dataset_id
+          default: ""
+        - name: dims
+          default: ""
+        - name: measures
+          default: ""
+      tasks:
+        - task_key: powerbi_probe
+          environment_key: base
+          disable_auto_optimization: true
+          spark_python_task:
+            python_file: ../spike/powerbi_spike.py
+            parameters:
+              - --src-path
+              - ${workspace.file_path}/src
+              - --workspace-id
+              - "{{job.parameters.workspace_id}}"
+              - --dataset-id
+              - "{{job.parameters.dataset_id}}"
+              - --dims
+              - "{{job.parameters.dims}}"
+              - --measures
+              - "{{job.parameters.measures}}"
+      environments:
+        - environment_key: base
+          spec:
+            environment_version: "4"

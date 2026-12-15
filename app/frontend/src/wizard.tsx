@@ -627,17 +627,6 @@ function ChecksStep({ form, update }: { form: Form; update: (p: Partial<Form>) =
         <summary>Advanced</summary>
         <div className="two">
           <label className="field">
-            <span>Comparison engine</span>
-            <select
-              value={form.engine}
-              onChange={(e) => update({ engine: e.target.value as Form["engine"] })}
-            >
-              <option value="auto">Automatic (recommended)</option>
-              <option value="lakebridge">Lakebridge</option>
-              <option value="datacompy">DataComPy</option>
-            </select>
-          </label>
-          <label className="field">
             <span>Differences stored per type (sample size)</span>
             <input
               inputMode="numeric"

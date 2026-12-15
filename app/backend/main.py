@@ -252,6 +252,15 @@ def me(ctx: User) -> dict:
     return {"user": ctx.user}
 
 
+@app.get("/api/connection-types")
+def connection_types(ctx: User) -> list[dict]:
+    """The connection types the Connections screen can create (C1 registry): form fields,
+    the test each runs, and how each appears in the wizard. No values, no secrets."""
+    from backend.connection_types import TYPES
+
+    return [t.schema() for t in TYPES.values()]
+
+
 @app.get("/api/definitions")
 def list_definitions(ctx: User) -> dict:
     warnings: list[str] = []
@@ -567,6 +576,10 @@ def validate_config(
     """All checks for one config, as the user. Returns (report, ReconConfig or None)."""
     config, issues = parse_config(data)
     routing = None
+    if config is not None and config.measure_check is not None:
+        # Until the wizard handles them (PB4), nothing downstream reads such a config.
+        issues.append(Issue("error", "Measure checks can't be set up in the app yet.", None))
+        config = None
     if config is not None:
         existing = ctx.s.store.definition_id_by_name(config.name)
         if definition_id is None and existing:
