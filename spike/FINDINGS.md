@@ -155,7 +155,7 @@ Sources: Lakebridge README "Project Support", the LICENSE file, the GitHub API (
 4. **We own first-line support** for our runner; client documentation states that Lakebridge is a Databricks Labs project.
 5. **Legal review** of the Databricks License before the first client engagement.
 
-## PB0 — Power BI connector spike ⏳ started (2026-12-14)
+## PB0 — Power BI connector spike ✅ except RLS (2026-12-14 to 2026-12-15)
 
 ### Documentation check (Microsoft Learn, read 2026-12-14)
 | Topic | Finding | Effect on the design |
@@ -193,13 +193,35 @@ Not verified from the docs: the F2 hourly price (use the Azure pricing calculato
 - **Fabric and Power BI trial activated** on the user's account: 60 days, trial capacity in the tenant home region (Central India), plus a Power BI individual trial for paid features.
 - **App registered:** `recon-studio-pbi`, single tenant (Default Directory). Client ID `6b6cfe72-0234-4437-9ebb-9add4d034683`, tenant `c259298b-8226-47e0-8fb8-28b8d0fee073`. No secret and no API permissions yet. Power BI service-principal access is controlled by tenant settings, not by API permissions.
 
-### Still to run once Azure and Power BI access exist
-1. Token, workspaces and models through the service principal.
-2. A grid query on the sample model: check the response shape and types against the parser.
-3. Limits: a grid of more than 100k rows; throttling.
-4. **RLS model:** `executeQueries` as the service principal (expected to fail), XMLA as the service principal, and `executeQueries` as a Contributor user.
-5. Metadata: XMLA DMVs versus the Fabric item-definition API.
-6. Whether a UC HTTP connection can hold the client credentials.
+### Sample model and first grid query ✅ (2026-12-14)
+- **Service principal added to `recon-pb0` as Contributor** through the Power BI REST API (`POST /groups/{id}/users`, `principalType: App`, the Entra object id `0aa6438d-…`), signed in as the workspace admin with a device code. The probe job then listed `recon-pb0` (on capacity) through both the Power BI and the Fabric API.
+- **`recon_orders_demo` built without Power BI Desktop** (`spike/powerbi_sample_model.py`, job `recon-powerbi-sample-model`): `orders_target` at Delta version 3, aggregated by Month × Region × Status (1,650 rows), embedded in the model's Power Query as raw-deflated JSON, so a refresh in the service needs no Databricks credentials. Measures `Sales Amount`, `Order Count`, `Sales YTD` (TOTALYTD over a calculated, marked date table). Created by the service principal with the Fabric item-definition API (`model.bim` + `definition.pbism` version 4.0, compatibility level 1567); model id `a53b02cc-42f3-4259-bad0-af20b8bc30ea`.
+- **Refresh** through the Power BI REST API as the service principal: completed in about 2 s.
+- **`executeQueries` as the service principal works**, so the "Dataset Execute Queries REST API" tenant setting is on. A `SUMMARIZECOLUMNS` grid of Month × Region with two measures returned 165 rows, which **equal Spark SQL on the same Delta version, with 0 differences**. Response shape as the parser expects: dimensions as `Table[Column]`, measures as `[alias]`, dates as `2024-01-01T00:00:00`, decimals as JSON numbers.
+- **Time intelligence:** `Sales YTD` at 2025-12-31 = 18,234,372,712.38, equal to the 2025 total in Databricks.
+- Limit of this sample: it is a snapshot (Delta version 3) at Month × Region × Status grain, so grids finer than that need either a finer model or a generated DAX table (`GENERATESERIES`).
+
+### Limits, throttling, metadata and credentials ✅ (2026-12-15)
+`spike/powerbi_pb0_checks.py`, job `recon-powerbi-pb0-checks`, runs 777027796177954 and 374403089486891 (the second with `skip_throttle=true`), all as the service principal on `recon_orders_demo`.
+
+| Check | Result |
+|---|---|
+| Rows | 100,000 rows come back in full. At 100,001 or more, the answer is **HTTP 200** with the rows **cut to 100,000** and an error on the table: `DaxRowCountNotSupported`. |
+| Values | The row cap is floor(1,000,000 / columns): 11 columns gave 90,909 rows plus the same error. 950k values in one answer worked (12.3 MB). |
+| Bytes | The data limit is 15,728,640 bytes: `DaxByteCountNotSupported` at 48,430 rows (body 15,728,818 bytes), again HTTP 200 with partial rows. |
+| Throttling | 130 queries in 11.9 s: 113 × 200, then 17 × 429 with `Retry-After: 60`. With the 7 earlier queries that is exactly **120 a minute** per service principal. |
+| Metadata | `INFO.VIEW.MEASURES()` **works** through `executeQueries` (3 rows), unlike the docs say. The Fabric `getDefinition` API returns the model as TMDL (default) or TMSL (`?format=TMSL`) and lists tables, columns and measures. |
+| UC HTTP connection | `CREATE CONNECTION … TYPE HTTP` with OAuth M2M (`client_secret secret('recon-studio','pbi-client-secret')`, token endpoint, scope) works: `http_request` GET `/groups` returned 200, and POST `executeQueries` returned 200 (Order Count 9,995,000). The test connection was dropped afterwards. |
+
+**What this changes in the design:**
+- **The truncation is silent at HTTP level.** The connector must check every table for an `error` even on 200; `parse_grid_response` already does, and a contract test now uses the recorded response. The client's own size guard is only a backstop above the service's 15 MB.
+- **Paging must count values, not rows:** page size = min(100,000, floor(1,000,000 / columns)), with a margin for bytes on wide text columns.
+- **Throttling is one budget for all runs** of the service principal: honour `Retry-After`, and space pages so a run stays well under 120 a minute.
+- **Metadata needs no XMLA:** INFO functions for measures in the wizard, Fabric `getDefinition` as the fallback.
+- **Credentials can live in a UC HTTP connection,** governed by `USE CONNECTION` grants, so access to a Power BI connection is a Unity Catalog grant instead of an app allow-list. The trade-off: `http_request` runs in SQL and returns text, so the runner would call it through Spark SQL.
+
+### Still open
+- **RLS models** (set aside for now): `executeQueries` as the service principal is documented to fail; XMLA as the service principal is untested.
 
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. Still open: SQL Server source (S2, S3 source side, S6) and the DBU numbers (S8).

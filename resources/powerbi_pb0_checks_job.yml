@@ -1,0 +1,32 @@
+resources:
+  jobs:
+    recon_powerbi_pb0_checks:
+      name: recon-powerbi-pb0-checks
+      description: "PB0: executeQueries limits and throttling, model metadata, UC HTTP connection"
+      max_concurrent_runs: 1
+      parameters:
+        - name: workspace_id
+          default: e7e5a1da-8c2a-4301-96f4-94342b269294
+        - name: dataset_id
+          default: a53b02cc-42f3-4259-bad0-af20b8bc30ea
+        - name: skip_throttle
+          default: "false"
+      tasks:
+        - task_key: checks
+          environment_key: base
+          disable_auto_optimization: true
+          spark_python_task:
+            python_file: ../spike/powerbi_pb0_checks.py
+            parameters:
+              - --src-path
+              - ${workspace.file_path}/src
+              - --workspace-id
+              - "{{job.parameters.workspace_id}}"
+              - --dataset-id
+              - "{{job.parameters.dataset_id}}"
+              - --skip-throttle
+              - "{{job.parameters.skip_throttle}}"
+      environments:
+        - environment_key: base
+          spec:
+            environment_version: "4"

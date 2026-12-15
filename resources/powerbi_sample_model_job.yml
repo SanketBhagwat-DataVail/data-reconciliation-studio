@@ -1,0 +1,24 @@
+resources:
+  jobs:
+    recon_powerbi_sample_model:
+      name: recon-powerbi-sample-model
+      description: "PB-P4: build, publish and refresh the sample semantic model recon_orders_demo"
+      max_concurrent_runs: 1
+      parameters:
+        - name: workspace_id
+          default: e7e5a1da-8c2a-4301-96f4-94342b269294
+      tasks:
+        - task_key: publish_model
+          environment_key: base
+          disable_auto_optimization: true
+          spark_python_task:
+            python_file: ../spike/powerbi_sample_model.py
+            parameters:
+              - --src-path
+              - ${workspace.file_path}/src
+              - --workspace-id
+              - "{{job.parameters.workspace_id}}"
+      environments:
+        - environment_key: base
+          spec:
+            environment_version: "4"

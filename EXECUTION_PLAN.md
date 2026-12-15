@@ -220,7 +220,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 | Item | State |
 |---|---|
 | Fabric + Power BI trial | Active on the user's DatavailDEV account. 59 days left (ends about 2027-02-12). Capacity `Trial-20261214T081735Z…`, Central India |
-| Workspace | `recon-pb0` (id `e7e5a1da-8c2a-4301-96f4-94342b269294`) on the trial capacity. **The service principal has not been added yet** (paused at the user's request) |
+| Workspace | `recon-pb0` (id `e7e5a1da-8c2a-4301-96f4-94342b269294`) on the trial capacity. Service principal `recon-studio-pbi` added as **Contributor** on 2026-12-14 (REST `POST /groups/{id}/users`, `principalType: App`, object id `0aa6438d-bf43-4c02-8162-d0de6e970465`) |
 | App registration | `recon-studio-pbi`, client ID `6b6cfe72-0234-4437-9ebb-9add4d034683`, single tenant. Client secret valid for 90 days |
 | Secrets | Databricks scope `recon-studio`: `pbi-tenant-id`, `pbi-client-id`, `pbi-client-secret` (cleaned; values checked without being printed) |
 | Probe job | `recon-spike-powerbi` (`spike/powerbi_spike.py`, `resources/powerbi_spike_job.yml`), deployed to dev |
@@ -232,13 +232,13 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 | PB-P1 Service principal | ✅ Verified | Users can register apps; a token was issued for the Power BI API | The secret expires in 90 days; rotation is in PB6 |
 | PB-P2 Tenant settings | ✅ Mostly verified | The service principal called the Power BI REST API (`GET /groups`) and the Fabric API (`GET /workspaces`) from serverless: both returned HTTP 200, so service-principal API access is allowed **without an admin change** | The "Dataset Execute Queries REST API" setting is not visible to us; the first grid query confirms it. If it is off, we need the tenant admin |
 | PB-P3 Capacity and workspace | ✅ Verified (trial) | The workspace was created on the trial capacity | The trial is **for evaluation only and lasts 60 days**. An F SKU needs an **Azure subscription, and the account has none** |
-| PB-P3 Service principal as Contributor | ⚠️ Expected to work, not done | The "Add people" dialog accepts names or emails; the docs don't explicitly cover adding a service principal | Low. If the people picker cannot find the app, use the REST call `POST /groups/{id}/users` with `principalType: App` |
-| PB-P4 Sample model | ✅ Feasible | Power BI Desktop is installed. The Databricks connector works with a workspace on AWS; Import mode needs no gateway | Desktop signs in to two tenants: Databricks as datavail.com, Power BI as DatavailDEV. That's fine, but scheduled refresh in the service would need stored Databricks credentials (not needed for the spike) |
+| PB-P3 Service principal as Contributor | ✅ Done 2026-12-14 | The "Add people" dialog accepts names or emails; the docs don't explicitly cover adding a service principal | Low. If the people picker cannot find the app, use the REST call `POST /groups/{id}/users` with `principalType: App` |
+| PB-P4 Sample model | ✅ Done 2026-12-14: `recon_orders_demo` published by the service principal through the Fabric item-definition API (no Desktop), job `recon-powerbi-sample-model` | Power BI Desktop is installed. The Databricks connector works with a workspace on AWS; Import mode needs no gateway | Desktop signs in to two tenants: Databricks as datavail.com, Power BI as DatavailDEV. That's fine, but scheduled refresh in the service would need stored Databricks credentials (not needed for the spike) |
 | PB-P5 Network | ✅ Verified | Serverless reached `login.microsoftonline.com`, `api.powerbi.com` and `api.fabric.microsoft.com` | — |
-| PB0 Grid query (`executeQueries`) | ✅ Feasible on non-RLS models | Docs: works for service principals; limits are 100k rows / 1M values / 15 MB, 120 requests a minute | It needs a published model to prove it end to end |
+| PB0 Grid query (`executeQueries`) | ✅ **Verified 2026-12-14** on `recon_orders_demo`: the service principal's Month × Region grid (165 rows) equals Spark SQL on the same Delta version, 0 differences; so the Execute Queries tenant setting is on | Limits measured 2026-12-15: 100k rows, floor(1M / columns) rows, 15,728,640 bytes; over a limit the answer is **HTTP 200 with partial rows** and a table error (`DaxRowCountNotSupported`, `DaxByteCountNotSupported`). 120 requests a minute, then 429 with `Retry-After: 60` | The connector must treat a table error as a failure (done, with a contract test) and page by values, not rows |
 | PB0 Models **with RLS** | ❌ **Not with `executeQueries`** | Docs: service principals "aren't supported for datasets with RLS … or SSO" | **The main design risk.** The alternatives: (a) XMLA as the service principal. Python on Linux has no ADOMD client, so it needs .NET ADOMD (the .NET Core package) through pythonnet on serverless, or a small .NET service; neither is proven yet. (b) A real Contributor user account. Password sign-in is deprecated and blocked by MFA, so it is not recommended. **Decision for the spike: prove (a). If it fails, the MVP supports models without RLS only and documents the limit** |
-| PB0 Model metadata | ⚠️ Not via `executeQueries` | Docs: INFO functions and DMVs are not supported | Use the Fabric item-definition API (TMDL) or XMLA DMVs. The Fabric API already accepts the service principal |
-| PB0 UC HTTP connection for credentials | ❓ Unverified | — | The fallback is already working: secret scope plus an allow-list in the app |
+| PB0 Model metadata | ✅ Verified 2026-12-15 | `INFO.VIEW.MEASURES()` works through `executeQueries` as the service principal, despite the docs. Fabric `getDefinition` returns TMDL or TMSL | No XMLA needed for metadata |
+| PB0 UC HTTP connection for credentials | ✅ Verified 2026-12-15 | A `TYPE HTTP` connection with OAuth M2M and `secret(...)` for the client secret; `http_request` reached both `GET /groups` and `executeQueries` (200) | Access to a Power BI connection can be a `USE CONNECTION` grant. The calls run in SQL and return text, so the runner goes through Spark SQL |
 | PB1 Config v2 | ✅ Feasible | A code change only; `ReconConfig` is pydantic with a version field | Keep the `content_hash()` of v1 configs stable (tested) |
 | PB2 Connector (DAX, paging, evidence) | ✅ Feasible | The pure parts are built and tested; the refresh-history API exists | `SUMMARIZECOLUMNS` drops all-blank rows, which `blank_equals_zero` handles |
 | PB3 Runner, in-memory read + DataComPy | ✅ Feasible | The runner and DataComPy are proven (M2, S7). DataComPy compares any Spark DataFrame, and measure grids are small (≤100k rows per page), so `createDataFrame` in memory is fine on serverless | Lakebridge cannot take in-memory DataFrames, so connector sides always route to DataComPy (already the rule) |
@@ -257,10 +257,11 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 
 ### Open items to close in PB0
 - The access path for models with RLS (see above): prove XMLA as the service principal first.
-- Add the service principal to `recon-pb0` as Contributor (paused here; it is the first step of implementation).
-- `executeQueries` limits and throttling (PLAN.md §8, item 15).
-- The access model: UC HTTP connection versus secret scope plus an app allow-list.
-- Whether XMLA is needed at all.
+- ~~Add the service principal to `recon-pb0` as Contributor~~: done 2026-12-14. The probe job (run 556901297433614) as the service principal lists `recon-pb0` on capacity through both the Power BI and Fabric APIs; no datasets yet.
+- ~~`executeQueries` limits and throttling (PLAN.md §8, item 15)~~: measured 2026-12-15 (spike/FINDINGS.md, PB0).
+- ~~Model metadata~~: INFO functions and Fabric `getDefinition` both work as the service principal.
+- The access model: the UC HTTP connection works (2026-12-15). Choosing it over secret scope plus an app allow-list is a design decision for PB2.
+- Whether XMLA is needed at all: only for RLS models now (set aside).
 
 ## 5. Decisions needed now
 
