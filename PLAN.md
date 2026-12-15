@@ -18,7 +18,7 @@
 **Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
 **Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike and type registry (C0–C1).
-**Next:** Phase 1b, the **Connections** screen (C2–C5: credentials set up and tested in the app, no code per new source), with SQL Server as its first real connection and the S6 collation tests; then the rest of Phase 2a, Power BI measure checks (PB3–PB6). All of it should finish before the Fabric trial ends (about 2027-02-12).
+**Next:** Phase 1b, the **Connections** screen (C2–C5: credentials set up and tested in the app, no code per new source), with SQL Server as its first real connection and the S6 collation tests; then the rest of Phase 2a, Power BI measure checks (PB3–PB6). All of it should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
 
 ## 1. Status
 
@@ -28,9 +28,9 @@
 | Connections screen (Phase 1b, C0–C5) | **In progress.** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI). Next: C2, the screen |
 | Phase 0 spike, SQL Server source (S2, S3 source side, S6) | **S2 ✅ (2026-12-15)** against a stand-in: a **Fabric SQL database** (`recon_test` in `recon-pb0`, Azure SQL engine, collation `SQL_Latin1_General_CP1_CI_AS`) read from serverless through a UC SQL Server connection signed in as the service principal `recon-studio-pbi`. S3 source side and S6 ⏳ next. The stand-in lives on the Fabric trial (ends about 2027-02-12) |
 | Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
-| MVP M1–M7 | ✅ Built and verified in dev. Committed on branches `m3-app-skeleton` … `m7-hardening`, not yet merged to `main`; `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
+| MVP M1–M7 | ✅ Built and verified in dev, **merged to `main`** with the four verdicts (pull requests up to #4). PB0–PB2 and C0–C1 are on `pb0-powerbi-spike`, not yet merged. `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
 | Power BI connector (Phase 2a, PB0–PB6) | **PB0–PB2 ✅** (spike, config contract v2, connector over a UC HTTP connection; grid query equals Spark SQL with 0 differences). **PB3–PB6 after Phase 1b** (user decision). Models **without RLS** only for now; RLS needs XMLA from serverless, unproven and set aside (§8 #16) |
-| Azure subscription | **`MySQL-Team` (0d278517-3a04-476c-b264-a46e353f903d) in the DatavailDEV directory, Active** (user's screenshots, 2026-12-15; visible after access was granted, which is why an earlier check showed "0 of 0"). Plan "Azure Plan"; the user is **Contributor** on the whole subscription (active, permanent); **no budgets** set; resource providers `Microsoft.Sql` and `Microsoft.Fabric` **registered by the user** (2026-12-15). Same directory as the Power BI app registration, `recon-pb0` and the Fabric SQL stand-in, so nothing is set up again. **Still needed: the owner's OK to spend on it** (owner unknown; it looks like the MySQL team's shared subscription), and a budget alert once anything is created. **Proposed uses (not decided):** an F2 capacity (pausable) so Power BI outlives the trial, and an Azure SQL database as the lasting SQL Server instance (§8 #1). Until then the Fabric trial (about 2027-02-12) is still the deadline. Nothing has been created on it |
+| Azure subscription | **`MySQL-Team`** (0d278517-3a04-476c-b264-a46e353f903d), DatavailDEV directory, Active, "Azure Plan". The user is **Contributor**; no budgets; `Microsoft.Sql` and `Microsoft.Fabric` registered (2026-12-15). Same directory as everything built so far. Nothing created on it. **Before creating anything:** the owner's OK to spend (owner unknown; it looks like the MySQL team's shared subscription) and a budget with an alert. **Proposed (not decided):** an F2 capacity (pausable) for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance (§8 #1). Until then the Fabric trial (about 2027-02-12) is the deadline |
 
 ## 2. Positioning (unchanged, now confirmed by the spike)
 
@@ -170,7 +170,7 @@ Each side, source **or** target, comes in through an **intake connector**. The c
 
 | System kind | How it is read (nothing persisted) | Examples |
 |---|---|---|
-| Database | Directly. **Lakebridge path:** row hashing is pushed down to the source over JDBC, so only hashes and keys travel. **DataComPy path:** Lakehouse Federation reads the compared columns into memory (more source load, nothing stored). Totals by group are pushed down where the federation connector supports it | Oracle, SQL Server, Snowflake, Teradata, BigQuery, Redshift, Databricks |
+| Database | Directly. **Lakebridge path:** row hashing is pushed down to the source through its Unity Catalog connection (`remote_query`), so only hashes and keys travel. **DataComPy path:** Lakehouse Federation reads the compared columns into memory (more source load, nothing stored). Totals by group are pushed down where the federation connector supports it | Oracle, SQL Server, Snowflake, Teradata, BigQuery, Redshift, Databricks |
 | File in cloud storage | Read **where the file already is**, through a Unity Catalog volume or external location (S3, ADLS, GCS), with `spark.read` / `read_files` | CSV, Parquet, JSON; Excel and QlikView QVD parsed in memory (open-source Python readers) |
 | File in SharePoint / OneDrive | Unity Catalog cannot read these in place. Read through the Microsoft Graph API at run time, or uploaded by the user. **An uploaded file is the source itself** and follows the run's retention period | Finance Excel files, exports |
 | Application / API | **Small and medium data:** queried through its API at run time, page by page, into memory. **Large objects** (e.g. millions of Salesforce rows): not read live; use step 2 below and compare against the copy Lakeflow Connect has already ingested | Salesforce, ServiceNow |
@@ -295,7 +295,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | M3 App skeleton, read path, Lakebase, access rule | ✅ |
 | M4 Configuration wizard with validation as the user | ✅ |
 | M5 Run now, live status, cancel, schedules, failure email | ✅ (receipt of the email not yet verified) |
-| M6 Investigation (hotspots, key search, sampled vs complete labels), CSV export up to 100k rows | ✅ (committed on `m6-investigation`) |
+| M6 Investigation (hotspots, key search, sampled vs complete labels), CSV export up to 100k rows | ✅ |
 | M7 Hardening: lock down the Lakebridge schema, column masks, results grants, UI error states, `prod` target, runbook | ✅ (dev; `prod` validated, not deployed) |
 | SQL Server source end to end | S2 ✅ (connection made by CLI); end to end through the app in C5 |
 | Keyless row-hash checks (Lakebridge `row`) | Not started |
@@ -306,6 +306,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 - Admin Connections screen: add, edit and rotate credentials, test, grant `USE CONNECTION`, create the foreign catalog for databases.
 - Wizard lists only the connections the user can use.
 - ✅ C0 spike: connections, foreign catalogs, grants and tests all run as the signed-in admin; the connection holds the secret.
+- ✅ C1 connection type registry (SQL Server, Power BI); next C2, the screen.
 - **Done when** a SQL Server instance is connected, tested and compared entirely through the app (S2 is already proven by CLI; C5 repeats it through the app and runs S3/S6).
 - Slices C0–C5 in EXECUTION_PLAN §3a.
 

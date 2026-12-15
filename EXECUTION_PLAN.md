@@ -111,7 +111,7 @@ Each slice runs end to end (config → run → result visible) before the next o
 - Confirm a non-admin gets a clear refusal, not a partial object.
 - **Done when:** a findings section in `spike/FINDINGS.md` records which steps run as the user and which, if any, must run as the app's service principal (PLAN.md §8 question 17).
 
-#### C1. Connector type registry (days 3–5)
+#### C1. Connector type registry (days 3–5) — ✅ 2026-12-15 (e24dac0)
 - One declaration per type: system type, form fields with validation, credential fields (stored in the UC connection's options through the REST API as the admin; C0 decision), test probe, and how it appears in the wizard.
 - Types: `sqlserver` (UC connection + foreign catalog) and `powerbi` (UC HTTP connection, reusing the PB0 setup).
 - Unit tests: the form schema per type, and that secret fields never appear in any API response.
@@ -291,10 +291,10 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 2. **The trial ends about 2027-02-12.** It stops being a hard stop once the F2 capacity and Azure SQL are in place on `MySQL-Team` (if its owner agrees): move `recon_orders_demo` and the SQL test data across before then. Without them, C2–C5 (with S3/S6) and PB3–PB6 must finish on the trial.
 3. ~~Execute Queries tenant setting~~: on, proven by the first grid query (2026-12-14).
 
-**Verdict:** the Power BI plan can be implemented as written for **models without RLS**. RLS models depend on proving XMLA from serverless, the first task of PB0. Everything else is either verified or a normal build step.
+**Verdict:** the Power BI plan can be implemented as written for **models without RLS**. RLS models depend on proving XMLA from serverless, set aside in PB0 for a separate spike before the first client model with RLS (PLAN.md §8 #16). Everything else is either verified or a normal build step.
 
 ### Open items to close in PB0
-- The access path for models with RLS (see above): prove XMLA as the service principal first.
+- The access path for models with RLS (see above): set aside; a separate XMLA spike before the first client model with RLS.
 - ~~Add the service principal to `recon-pb0` as Contributor~~: done 2026-12-14. The probe job (run 556901297433614) as the service principal lists `recon-pb0` on capacity through both the Power BI and Fabric APIs; no datasets yet.
 - ~~`executeQueries` limits and throttling (PLAN.md §8, item 15)~~: measured 2026-12-15 (spike/FINDINGS.md, PB0).
 - ~~Model metadata~~: INFO functions and Fabric `getDefinition` both work as the service principal.
