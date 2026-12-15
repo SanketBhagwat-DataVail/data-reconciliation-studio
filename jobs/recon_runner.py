@@ -77,6 +77,9 @@ def main() -> None:
     store.ensure()
 
     config = ReconConfig.from_json(read_config_text(args))
+    if config.measure_check is not None:
+        # Version-2 configs parse, but reading Power BI models arrives in PB3.
+        raise NotImplementedError("measure checks can't run yet (Phase 2a, PB3)")
     config_json = config.to_json()
     config_hash = config.content_hash()
     decision = route(config)

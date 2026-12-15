@@ -260,7 +260,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 - ~~Add the service principal to `recon-pb0` as Contributor~~: done 2026-12-14. The probe job (run 556901297433614) as the service principal lists `recon-pb0` on capacity through both the Power BI and Fabric APIs; no datasets yet.
 - ~~`executeQueries` limits and throttling (PLAN.md §8, item 15)~~: measured 2026-12-15 (spike/FINDINGS.md, PB0).
 - ~~Model metadata~~: INFO functions and Fabric `getDefinition` both work as the service principal.
-- The access model: the UC HTTP connection works (2026-12-15). Choosing it over secret scope plus an app allow-list is a design decision for PB2.
+- ~~The access model~~: **UC HTTP connection** (user decision, 2026-12-15). Access to a Power BI connection is a `USE CONNECTION` grant; the app makes its Power BI calls as the user, so a user without the grant is refused.
 - Whether XMLA is needed at all: only for RLS models now (set aside).
 
 ## 5. Decisions needed now
@@ -339,6 +339,21 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - Stored by the runner in `recon_check_result.verdict` / `verdict_note` (new columns, added to existing tables by `ResultStore.ensure`, which `recon-setup` runs). Runs written before this get the same verdicts derived in the app; the run list maps an old `PASSED` on Lakebridge or with sampled detail to "Passed with limits".
   - Run page: a verdict badge per check, the notes, and a "What was compared" line (tables, row counts, key, filters, Delta versions, read time, engine).
   - Verified in dev: the gate run 461171619649868 shows "Couldn't compare: 10,000 duplicate keys in the source"; Lakebridge run 497901971971788 shows the limits on every row-level check; a new DataComPy run (413939090876071) stored its verdicts. Not checked in a browser (the API answers and the TypeScript build are checked). No live run passed, so "Passed with limits" on a whole run is covered by unit tests only.
+- **PB0 started**: service principal `recon-studio-pbi` added to workspace `recon-pb0` as Contributor (REST, `principalType: App`). Sample model `recon_orders_demo` built and published by the service principal through the Fabric item-definition API, no Desktop (job `recon-powerbi-sample-model`); refresh about 2 s; the Month × Region grid from `executeQueries` equals Spark SQL on the same Delta version (165 rows, 0 differences), and `Sales YTD` at year end equals the year total.
+
+**2026-12-15**
+- **PB0 ✅ except RLS** (job `recon-powerbi-pb0-checks`, details in `spike/FINDINGS.md` PB0):
+  - Limits: 100k rows, floor(1M / columns) rows, 15,728,640 bytes. Over a limit the answer is HTTP 200 with partial rows and a table error (`DaxRowCountNotSupported` / `DaxByteCountNotSupported`); the connector fails on it (contract test on the recorded shape). Throttling: 120 requests a minute per service principal, then 429 with `Retry-After: 60`.
+  - Metadata: `INFO.VIEW.MEASURES()` works through `executeQueries`; Fabric `getDefinition` returns TMDL or TMSL. No XMLA needed except for RLS models.
+  - Credentials: a UC HTTP connection (OAuth M2M, `secret(...)`) reaches both the Power BI REST API and `executeQueries` through `http_request`.
+  - Not tested: DirectQuery models (the sample is Import), RLS models (set aside by the user).
+  - **Access model decided (user): UC HTTP connection**, gated by `USE CONNECTION` grants, instead of a secret scope plus an app allow-list.
+- **PB1 ✅**: config contract version 2 (`src/recon_engine/models.py`).
+  - A side is a table (unchanged shape, no `kind` field) or a Power BI model (`kind: powerbi_model`, the UC `connection`, `workspace_id`, `dataset_id`).
+  - `measure_check`: `dimensions` (alias, plus a column on each side; a model side also names its table), `measures` (alias, a measure name on a model side or a SQL aggregate on a table side, `abs_tol`, `rel_tol`), `blank_equals_zero` (default true).
+  - Rules: a model side needs a measure check; a measure check runs no row checks (they default to off), uses no join keys or column mappings, runs on DataComPy, and queries a model side unfiltered; SQL aggregates pass the same read-only expression gate as filters.
+  - Version 1 is untouched: a config without v2 features stays `schema_version` 1 even when the field is omitted, and its JSON and `content_hash()` are byte-identical (the hashes of the three example configs are pinned in `tests/test_models_v2.py`).
+  - Until PB3/PB4, the runner refuses a measure check and the app's validation reports "can't be set up in the app yet", so no v2 config is stored.
 
 ## 7. First execution session (proposed)
 

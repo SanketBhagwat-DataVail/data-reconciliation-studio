@@ -567,6 +567,10 @@ def validate_config(
     """All checks for one config, as the user. Returns (report, ReconConfig or None)."""
     config, issues = parse_config(data)
     routing = None
+    if config is not None and config.measure_check is not None:
+        # Until the wizard handles them (PB4), nothing downstream reads such a config.
+        issues.append(Issue("error", "Measure checks can't be set up in the app yet.", None))
+        config = None
     if config is not None:
         existing = ctx.s.store.definition_id_by_name(config.name)
         if definition_id is None and existing:

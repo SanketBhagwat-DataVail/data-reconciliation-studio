@@ -330,6 +330,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | Can a Lakebridge check say "Passed"? | Only "Passed with limits", because it never compares trailing spaces (§3) |
 | Which moment does a measure check compare? | The model's last refresh. The Databricks side is read at the Delta version current at that time (§5) |
 | Grants model for the results schema? | **One account group** (user decision): `recon-studio-users` reads results; `recon-studio-investigators` also sees stored values (column mask). Applied by the `recon-setup` job (M7) |
+| How do users get access to a Power BI connection? | **Unity Catalog HTTP connection** (user decision, 2026-12-15): it holds the service principal's credentials, and a `USE CONNECTION` grant decides who may use it. Verified in PB0 |
 | What does a comparison cost? | About 1 DBU (under $0.55 at list price) per 10M-row comparison, with either engine; a run stopped at the duplicate-key gate about 0.34 DBU (S8) |
 
 ### Open
@@ -347,7 +348,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | 11 | Confirm the pitch line | Sanket | Pitch |
 | 12 | Confirm file sources in Phase 2b and app/API sources in Phase 3 | Sanket | Roadmap |
 | 13 | Data that exists only inside a BI app (a `.qvw` with no QVD output) needs the tool's export or API; no solution yet | Us | BI-tool sources |
-| 14 | Power BI query limits: documented (100k rows / 1M values / 15 MB per query, 120 requests a minute); still to measure on real grids in PB0 | Us | Measure-check paging |
+| 14 | ~~Power BI query limits~~: measured in PB0 (2026-12-15): 100k rows, floor(1M / columns) rows, 15 MB; over a limit the answer is HTTP 200 with partial rows and a table error; 120 requests a minute | Us | — (closed) |
 | 15 | Default engine for SQL Server sources (case-insensitive collation): DataComPy through Federation, or Lakebridge with transformations? | Us, from spike S6 | SQL Server in the MVP |
 | 16 | Do models with RLS work through XMLA as the service principal from serverless? | Us, from PB0 | Power BI models with RLS |
 

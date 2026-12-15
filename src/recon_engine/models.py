@@ -10,13 +10,25 @@ from __future__ import annotations
 import hashlib
 import re
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    field_validator,
+    model_validator,
+)
 
-SCHEMA_VERSION = 1
+# Version 1: table ↔ table checks. Version 2 adds Power BI model sides and measure
+# checks (Phase 2a, PB1). A v1 config parses, dumps and hashes exactly as before.
+SCHEMA_VERSION = 2
+SUPPORTED_VERSIONS = (1, 2)
 
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 # A filter/transform must be one read-only expression. Full validation (parse +
 # EXPLAIN as the user) happens in validate.py; this is the cheap first gate.
 _FORBIDDEN_SQL = re.compile(
@@ -106,6 +118,52 @@ class TableRef(_Strict):
         return f"{self.catalog}.{self.schema_}.{self.table}"
 
 
+def _check_model_name(value: str, what: str) -> str:
+    """Power BI table, column and measure names: any text but control characters.
+    The connector escapes them in DAX; they are checked against the model metadata."""
+    if not value.strip():
+        raise ValueError(f"{what} is empty")
+    if any(ch in value for ch in "\r\n\t\x00"):
+        raise ValueError(f"{what} contains control characters: {value!r}")
+    return value
+
+
+class PowerBIModelSide(_Strict):
+    """A Power BI / Fabric semantic model, read in place through `executeQueries`.
+
+    `connection` is the Unity Catalog HTTP connection that holds the service
+    principal's credentials; users need USE CONNECTION on it (PB0 access model)."""
+
+    kind: Literal["powerbi_model"] = "powerbi_model"
+    connection: Identifier
+    workspace_id: str
+    dataset_id: str
+
+    @field_validator("connection")
+    @classmethod
+    def _ident(cls, v: str) -> str:
+        return _check_identifier(v)
+
+    @field_validator("workspace_id", "dataset_id")
+    @classmethod
+    def _uuid(cls, v: str) -> str:
+        if not _UUID.match(v):
+            raise ValueError(f"not a Power BI id (GUID): {v!r}")
+        return v.lower()
+
+
+def _side_kind(value: Any) -> str:
+    kind = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
+    return kind if kind == "powerbi_model" else "table"
+
+
+# A table side has no `kind` field, so v1 configs keep their exact JSON.
+Side = Annotated[
+    Annotated[TableRef, Tag("table")] | Annotated[PowerBIModelSide, Tag("powerbi_model")],
+    Discriminator(_side_kind),
+]
+
+
 class ColumnMapping(_Strict):
     source: Identifier
     target: Identifier
@@ -161,12 +219,78 @@ class Thresholds(_Strict):
     max_row_count_diff_pct: float = Field(default=0.0, ge=0, le=100)
 
 
+class DimensionPick(_Strict):
+    """One side of a grain column: a column of the side's table, or `table` +
+    `column` in a Power BI model."""
+
+    column: str
+    table: str | None = None
+
+    @model_validator(mode="after")
+    def _names(self) -> DimensionPick:
+        _check_model_name(self.column, "column name")
+        if self.table is not None:
+            _check_model_name(self.table, "table name")
+        return self
+
+
+class MeasureDimension(_Strict):
+    alias: Identifier
+    source: DimensionPick
+    target: DimensionPick
+
+    @field_validator("alias")
+    @classmethod
+    def _ident(cls, v: str) -> str:
+        return _check_identifier(v)
+
+
+class MeasurePair(_Strict):
+    """A measure compared on both sides. Each side is a measure name on a Power BI
+    side, or a SQL aggregate expression (e.g. `sum(amount)`) on a table side."""
+
+    alias: Identifier
+    source: str
+    target: str
+    abs_tol: float = Field(default=0.0, ge=0)
+    rel_tol: float = Field(default=0.0, ge=0)
+
+    @field_validator("alias")
+    @classmethod
+    def _ident(cls, v: str) -> str:
+        return _check_identifier(v)
+
+
+class MeasureCheck(_Strict):
+    """Compare measures at an agreed grain (Phase 2a). Queries are unfiltered."""
+
+    dimensions: list[MeasureDimension] = Field(default_factory=list)
+    measures: list[MeasurePair] = Field(min_length=1)
+    # SUMMARIZECOLUMNS drops rows where every measure is blank, so a row missing on
+    # one side counts as zeros when this is on.
+    blank_equals_zero: bool = True
+
+    @model_validator(mode="after")
+    def _unique_aliases(self) -> MeasureCheck:
+        aliases = [d.alias.lower() for d in self.dimensions] + [
+            m.alias.lower() for m in self.measures
+        ]
+        if len(set(aliases)) != len(aliases):
+            raise ValueError("dimension and measure aliases must be unique")
+        return self
+
+
+_V2_FIELDS = {"measure_check"}
+# Checks that read rows; a measure check reads grids only.
+_NO_ROW_CHECKS = {"row_count": False, "schema": False, "column_compare": False}
+
+
 class ReconConfig(_Strict):
     schema_version: int = SCHEMA_VERSION
     name: Identifier
     description: str = ""
-    source: TableRef
-    target: TableRef
+    source: Side
+    target: Side
     join_keys: list[Identifier] = Field(default_factory=list)
     # Only columns whose names differ need mapping; same-named columns match by default.
     column_mapping: list[ColumnMapping] = Field(default_factory=list)
@@ -184,6 +308,24 @@ class ReconConfig(_Strict):
     mismatch_sample_cap: int = Field(default=10_000, ge=0)
     # True when a complete exception file is required (forces DataComPy).
     full_detail: bool = False
+    # Version 2: compare measures at a grain instead of rows.
+    measure_check: MeasureCheck | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _defaults(cls, data: Any) -> Any:
+        """Version-1 files often omit `schema_version`, and must stay version 1 so
+        their hash doesn't change. A measure check defaults to no row checks."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        v2 = data.get("measure_check") is not None or any(
+            _side_kind(data.get(side)) != "table" for side in ("source", "target")
+        )
+        data.setdefault("schema_version", 2 if v2 else 1)
+        if data.get("measure_check") is not None:
+            data.setdefault("checks", dict(_NO_ROW_CHECKS))
+        return data
 
     @field_validator("name")
     @classmethod
@@ -207,11 +349,17 @@ class ReconConfig(_Strict):
 
     @model_validator(mode="after")
     def _cross_field(self) -> ReconConfig:
-        if self.schema_version != SCHEMA_VERSION:
+        if self.schema_version not in SUPPORTED_VERSIONS:
             raise ValueError(f"unsupported schema_version {self.schema_version}")
+        if self.schema_version < 2 and (self.measure_check is not None or self.has_model_side):
+            raise ValueError("Power BI sides and measure checks need schema_version 2")
+        if self.measure_check is not None:
+            self._measure_rules(self.measure_check)
+        elif self.has_model_side:
+            raise ValueError("a Power BI model side needs a measure_check")
         if self.checks.column_compare and not self.join_keys:
             raise ValueError("column_compare needs join_keys (use row_hash for keyless checks)")
-        if self.target.system != SourceSystem.DATABRICKS:
+        if isinstance(self.target, TableRef) and self.target.system != SourceSystem.DATABRICKS:
             raise ValueError("target must be a Databricks table")
         keys = {k.lower() for k in self.join_keys}
         clash = keys & {c.lower() for c in self.exclude_columns}
@@ -226,8 +374,52 @@ class ReconConfig(_Strict):
             )
         return self
 
+    def _measure_rules(self, mc: MeasureCheck) -> None:
+        c = self.checks
+        if c.row_count or c.schema_ or c.column_compare or c.row_hash or c.aggregates:
+            raise ValueError("a measure check runs no row checks; turn them off in checks")
+        if self.join_keys or self.column_mapping or self.exclude_columns or self.tolerances:
+            raise ValueError(
+                "a measure check uses its dimensions as the key: leave join_keys,"
+                " column_mapping, exclude_columns and tolerances empty"
+            )
+        if self.engine == Engine.LAKEBRIDGE:
+            raise ValueError("measure checks run on the datacompy engine")
+        for side_name in ("source", "target"):
+            side = getattr(self, side_name)
+            is_model = isinstance(side, PowerBIModelSide)
+            if is_model and getattr(self, f"{side_name}_filter") is not None:
+                raise ValueError(f"a Power BI {side_name} is queried unfiltered; remove the filter")
+            if isinstance(side, TableRef) and side.system != SourceSystem.DATABRICKS:
+                raise ValueError("measure checks read Databricks tables or Power BI models")
+            for d in mc.dimensions:
+                pick: DimensionPick = getattr(d, side_name)
+                if is_model and pick.table is None:
+                    raise ValueError(f"dimension {d.alias}: the {side_name} model needs a table")
+                if not is_model:
+                    if pick.table is not None:
+                        raise ValueError(
+                            f"dimension {d.alias}: a {side_name} table column takes no table"
+                        )
+                    _check_identifier(pick.column)
+            for m in mc.measures:
+                value: str = getattr(m, side_name)
+                if is_model:
+                    _check_model_name(value, f"measure {m.alias} ({side_name})")
+                else:
+                    check_expression(value)
+
+    @property
+    def has_model_side(self) -> bool:
+        return isinstance(self.source, PowerBIModelSide) or isinstance(
+            self.target, PowerBIModelSide
+        )
+
     def to_json(self) -> str:
-        return self.model_dump_json(by_alias=True, indent=2)
+        # Fields added in version 2 are left out while unset, so v1 configs keep
+        # the exact JSON (and content hash) they had before.
+        unset = {f for f in _V2_FIELDS if getattr(self, f) is None}
+        return self.model_dump_json(by_alias=True, indent=2, exclude=unset or None)
 
     def content_hash(self) -> str:
         """SHA-256 of the canonical JSON. Runs record it; the app links runs to config
