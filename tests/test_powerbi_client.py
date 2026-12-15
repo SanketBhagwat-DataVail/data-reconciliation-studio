@@ -299,6 +299,7 @@ class RecordingSpark:
         self.calls.append((text, args))
         if self.error:
             raise RuntimeError(self.error)
+
         class Result:
             def collect(self):
                 return [{"r": {"status_code": 200, "text": '{"value": []}'}}]

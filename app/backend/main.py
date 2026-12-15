@@ -252,6 +252,15 @@ def me(ctx: User) -> dict:
     return {"user": ctx.user}
 
 
+@app.get("/api/connection-types")
+def connection_types(ctx: User) -> list[dict]:
+    """The connection types the Connections screen can create (C1 registry): form fields,
+    the test each runs, and how each appears in the wizard. No values, no secrets."""
+    from backend.connection_types import TYPES
+
+    return [t.schema() for t in TYPES.values()]
+
+
 @app.get("/api/definitions")
 def list_definitions(ctx: User) -> dict:
     warnings: list[str] = []
