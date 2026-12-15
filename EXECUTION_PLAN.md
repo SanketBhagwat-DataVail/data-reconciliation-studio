@@ -11,7 +11,7 @@ Each step ends with something that runs and is checked. We do Phase 0 (spike) fi
 | P1 | Databricks CLI auth | ✅ `target` profile re-authenticated (2026-12-09) | — |
 | P2 | Python 3.11+ | ✅ Python 3.12.10 + uv 0.13 (winget). PyPI is very slow on this network | Use `UV_SYSTEM_CERTS=1`, long timeouts |
 | P3 | Workspace features | ✅ Unity Catalog (metastore, default catalog `sandbox`), Databricks Apps (19 apps deployed), Lakebase autoscaling projects (`databricks postgres`, 12 projects), SQL warehouses incl. `Serverless Starter Warehouse` | Serverless jobs assumed; confirmed in S4 |
-| P4 | SQL Server source | ❌ No SQL Server UC connection exists (only system HTTP/MCP connections) | Provision SQL Server reachable from AWS workspace; create its UC connection **through the app** (Phase 1b, §3a) |
+| P4 | SQL Server source | ✅ (interim, 2026-12-15) Fabric SQL database `recon_test` on the trial capacity, reachable from serverless through UC connection `recon_fabric_sqltest` (made by CLI for S2) | The app's own connection is still created **through the app** (Phase 1b, §3a). A lasting instance is needed before the trial ends (about 2027-02-12) |
 | P5 | Unity Catalog location | Others create schemas in `sandbox` | Use `sandbox.recon_test` (seed data) and `sandbox.recon_results` (normalized results); confirm CREATE SCHEMA works |
 | P6 | Git repo | ✅ `git init` (branch `main`), no remote yet | Add remote |
 
@@ -111,7 +111,7 @@ Each slice runs end to end (config → run → result visible) before the next o
 - **Done when:** a findings section in `spike/FINDINGS.md` records which steps run as the user and which, if any, must run as the app's service principal (PLAN.md §8 question 17).
 
 #### C1. Connector type registry (days 3–5)
-- One declaration per type: system type, form fields with validation, credential storage (UC connection options or secret scope), test probe, and how it appears in the wizard.
+- One declaration per type: system type, form fields with validation, credential fields (stored in the UC connection's options through the REST API as the admin; C0 decision), test probe, and how it appears in the wizard.
 - Types: `sqlserver` (UC connection + foreign catalog) and `powerbi` (UC HTTP connection, reusing the PB0 setup).
 - Unit tests: the form schema per type, and that secret fields never appear in any API response.
 
@@ -130,8 +130,9 @@ Each slice runs end to end (config → run → result visible) before the next o
 - The wizard lists only connections the user can use; their tables browse like any UC table.
 - The runner's grant check (M5) includes the connection.
 
-#### C5. End to end with SQL Server (when the instance exists)
-- Connect, test, grant and run a comparison against `recon_test` with no code change. This completes spike S2 and unblocks S3/S6.
+#### C5. End to end with SQL Server
+- Connect, test, grant and run a comparison against `recon_test` with no code change. S2 is already proven by CLI against the Fabric SQL stand-in (§6, 2026-12-15); C5 repeats it through the app.
+- SQL Server form fields for service-principal sign-in (from the API, not in the docs): `host`, `port`, `client_id`, `client_secret`, `token_endpoint`, `oauth_scope`; no `user`. To check in C0/C1: whether `client_secret` accepts a `secret(...)` reference instead of the value.
 - Rotation runbook for connection credentials.
 
 ## 4. Phase 2 and 3
@@ -283,7 +284,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 | PB6 Hardening | ✅ Feasible | — | Throttling: the service principal counts as one "user" for the 120 requests a minute, shared by all scheduled runs |
 
 **Blockers outside this plan:**
-1. **No Azure subscription.** This blocks an F SKU after the trial, and Azure SQL for the SQL Server spike (S2/S6). It must be raised with the team.
+1. **No Azure subscription** (re-checked 2026-12-15). This blocks an F SKU after the trial, and with it the Fabric SQL stand-in used for S2/S6. It must be raised with the team.
 2. **The trial ends about 2027-02-12.** PB0 to PB3 must finish before then, or a paid capacity must be in place by then.
 3. **Execute Queries tenant setting.** Most likely on; the first query proves it. If it is off, the DatavailDEV Fabric admin must enable it.
 
@@ -300,7 +301,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 ## 5. Decisions needed now
 
 1. **Dev workspace:** ✅ `target` profile, https://dbc-96494b8f-6b86.cloud.databricks.com (workspace 7474645607548631, AWS).
-2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB?
+2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB? **Interim ✅ (user decision, 2026-12-15):** a Fabric SQL database on the trial capacity; a free SQL Server was the fallback if the connection had failed. A lasting instance is still open (PLAN.md §8, question 1).
 3. **Lakebase availability:** ✅ project `recon-studio` created (production branch, 0.5–1 CU, scales to zero after 5 minutes).
 4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
 5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal) and compare base measures; exceptions are decided per measure in the pilot.
@@ -398,6 +399,17 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - Found in the live test: `http_request` URL-encodes a `?` in the path, so query strings go in `params`; and a non-2xx answer raises `REMOTE_FUNCTION_HTTP_FAILED_ERROR` instead of returning the status, so the transport reads the status and the service's body from the error.
   - Verified (job `recon-powerbi-read-test`, run 546143608640622): the Month × Region grid with `Sales Amount` and `Order Count` read through the connection equals Spark SQL on Delta version 3 (165 rows, 0 differences); forced paging (5 pages, 9 requests) gives the same grid; the connection carried an 11 MB answer (90,000 rows) in 7.5 s.
   - Dev connection `recon_pbi` created by the test job (owned by the deployer, client secret referenced with `secret('recon-studio', 'pbi-client-secret')`). Grants to users come with PB4/PB5.
+- **Azure check**: still no Azure subscription and only one directory (DatavailDEV); the `recon-studio-pbi` client secret expires 2027-03-14; the trial has 59 days left.
+- **S2 ✅ on a Fabric SQL stand-in** (no SQL Server instance yet; user decision to try Fabric first, with a free SQL Server as the fallback):
+  - Fabric SQL database `recon_test` in `recon-pb0` (item `e9558ec4-1db5-4713-8d79-4d6e7819bd68`; database name `recon_test-e9558ec4-…`; host `…database.fabric.microsoft.com`, port 1433). Collation `SQL_Latin1_General_CP1_CI_AS`. Test table `dbo.spike_orders`, 4 rows (mixed case, a trailing space, `datetime2(7)` values, NULLs). Database user for `recon-studio-pbi` with `db_datareader`.
+  - UC connection `recon_fabric_sqltest` (type SQL Server, `OAUTH_M2M`, the service principal's client credentials, scope `https://database.windows.net/.default`) and foreign catalog `recon_fabric_sqltest`. Made by CLI, not the app. The secret was copied from the `recon-studio` scope as a value.
+  - Verified on the Serverless Starter Warehouse: `count(*)` = 4; all rows read; the trailing space kept.
+  - First S6 signals: `datetime2(7)` arrives cut to 6 fractional digits (`.1234567` → `.123456`); `WHERE customer = 'customer 1'` matched `Customer 1`, so pushed-down filters follow the source's case-insensitive collation.
+  - Found: Databricks does not list Fabric SQL database as a federation source, but the SQL Server connector works against it. The docs show the service-principal options only as screen fields; the API names come from its errors (C5 note). The "Azure SQL Database" API permission the docs mention was not needed.
+  - Not yet: S3 source side (Lakebridge over JDBC) and S6. The stand-in ends with the trial (about 2027-02-12).
+- **C0 ✅** (Phase 1b spike, details in `spike/FINDINGS.md` C0): connections, foreign catalogs, `secret(...)` references (SQL Server and HTTP), grants and tests all run as the signed-in admin through SQL with the existing `sql` scope. The UC REST API works as the user with the new `catalog.connections` scope. Writing a secret can't run as the user (no app scope covers secrets). A principal without `CREATE CONNECTION` gets a clear refusal. UC checks OAuth credentials at creation. The temporary spike endpoint is removed; the app keeps the scopes `catalog.connections` and `catalog.catalogs`.
+- **Decision (user): the connection holds the secret.** C1 sends secrets to the UC REST API as the signed-in admin (`catalog.connections` scope), never in SQL text; no secret scope is written by the app.
+- **Wizard:** the "Comparison engine" choice is removed from the advanced options (user decision; PLAN.md §2: the engine is never a user choice). A pinned engine in an existing config is kept when it is edited.
 
 ## 7. First execution session (proposed)
 

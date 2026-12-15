@@ -228,9 +228,68 @@ Not verified from the docs: the F2 hourly price (use the Azure pricing calculato
 ### Still open
 - **RLS models** (set aside for now): `executeQueries` as the service principal is documented to fail; XMLA as the service principal is untested.
 
+## S2 — UC connection to SQL Server ✅ on a Fabric SQL stand-in (2026-12-15)
+
+No SQL Server instance has come from the team yet, and the DatavailDEV account has no Azure subscription (re-checked 2026-12-15), so Azure SQL is not possible. A **SQL database in Microsoft Fabric** (Azure SQL engine) on the trial capacity stands in. The user decided to try it first, with a free SQL Server as the fallback.
+
+### Set-up
+| Item | Value |
+|---|---|
+| Fabric SQL database | `recon_test` in workspace `recon-pb0`, item `e9558ec4-1db5-4713-8d79-4d6e7819bd68`; database name `recon_test-e9558ec4-1db5-4713-8d79-4d6e7819bd68`; host `rmuvtqrgqlqepd5yfc4nb7xaom-3kq6lzzkrqauhfxusq2cwjussq.database.fabric.microsoft.com`, port 1433 |
+| Collation | `SQL_Latin1_General_CP1_CI_AS` (case-insensitive, accent-sensitive) |
+| Test table | `dbo.spike_orders (order_id INT PK, customer VARCHAR(50), amount DECIMAL(18,2), created_at DATETIME2(7))`, 4 rows: `Customer 1`, `customer 2 ` (trailing space), `CUSTOMER 3`, and a row of NULLs; 7-digit fractional seconds |
+| Database access | `CREATE USER [recon-studio-pbi] FROM EXTERNAL PROVIDER` + `db_datareader` (no logins in Fabric) |
+| UC connection | `recon_fabric_sqltest`, type SQL Server, credential type `OAUTH_M2M`: client ID and secret of `recon-studio-pbi`, token endpoint `https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`, scope `https://database.windows.net/.default`. Created by CLI (REST), not the app |
+| Foreign catalog | `recon_fabric_sqltest`, `OPTIONS (database 'recon_test-e9558ec4-…')` |
+
+### Results (Serverless Starter Warehouse, Statement Execution API)
+| Check | Result |
+|---|---|
+| `SELECT count(*) FROM recon_fabric_sqltest.dbo.spike_orders` | **4** (S2 done-when met) |
+| All rows | Read correctly; the trailing space in `customer 2 ` is kept; NULLs stay NULL |
+| `datetime2(7)` | **Cut to microseconds**: `.1234567` → `.123456`, `.9999999` → `.999999` (truncated, not rounded) |
+| `WHERE customer = 'customer 1'` | Returned order 1 (`Customer 1`): the filter is pushed down and follows the **source's case-insensitive collation**, not Spark's case-sensitive `=` |
+
+### Findings that affect the design
+- **Fabric SQL database works as a federation source** through the SQL Server connector, although Databricks does not list it (docs list SQL Server, Azure SQL Database and Azure SQL Managed Instance).
+- **Service-principal sign-in is undocumented as API options.** The docs show only Catalog Explorer fields. The API's errors give the names: the presence of `token_endpoint` selects `OAUTH_M2M`; supported options are `host`, `port`, `client_id`, `client_secret`, `token_endpoint`, `oauth_scope`, `trustServerCertificate`, `userProvidedServerCertificate`, `applicationIntent`, `named_instance`; `user` is refused. With `client_id` but no `token_endpoint`, the API expects the U2M flow (`pkce_verifier`, `oauth_scope`, `authorization_code`); with neither, `user` and `password`. → Input for the C1 connector registry.
+- **The secret was stored as a value**, copied from `secret('recon-studio','pbi-client-secret')`; rotating it means updating the connection. The UC HTTP connection accepts a `secret(...)` reference (PB0); whether the SQL Server connection does too is untested (C0/C1).
+- The "Azure SQL Database › user_impersonation" API permission that the Databricks docs list for M2M was **not needed**.
+- **Collation pushes down.** Any filter or join evaluated at the source can match values that differ only in case. This affects S6: case-only differences may be hidden before either engine sees them, and comparisons must not rely on pushed-down equality for case-sensitive checks.
+- **Datetime precision loss is silent.** A SQL Server `datetime2(7)` value differs from a Databricks timestamp only in the 7th digit, which federation drops; the type map (`type_map.py`) must treat 100 ns as unrepresentable and say so in the verdict.
+
+### Limits of this test
+- Azure SQL, not boxed SQL Server: Entra sign-in only, one collation. Results on an on-premises instance (SQL logins, other collations, `datetime` rounding to 1/300 s) are untested.
+- The stand-in lives on the Fabric trial and disappears about 2027-02-12 unless paid capacity (an Azure subscription) is in place.
+- Lakebridge's JDBC path (S3 source side) is not tested yet.
+
+## C0 — Connections from the app, as the signed-in admin ✅ (2026-12-15)
+
+A temporary endpoint in the dev app (removed afterwards) ran each step with the token of the signed-in user (a workspace admin) and, for comparison, as the app's own service principal. Every object was named `recon_c0_*` and dropped at the end.
+
+| Step | As the user | As the app's service principal |
+|---|---|---|
+| `CREATE CONNECTION … TYPE SQLSERVER` (Fabric SQL stand-in, OAuth M2M) with `client_secret secret('recon-studio', 'pbi-client-secret')` | ✅ `sql` scope only. **A `secret(...)` reference works for SQL Server connections too** (untested in S2) | — |
+| `CREATE FOREIGN CATALOG … USING CONNECTION` and `SELECT count(*)` through it | ✅ 4 rows | — |
+| `CREATE CONNECTION … TYPE HTTP` with a `secret(...)` reference, then `http_request` | ✅ HTTP 200 from `GET /groups` | — |
+| `GRANT USE CONNECTION … TO \`recon-studio-users\`` | ✅ (the creator owns the connection) | — |
+| `DESCRIBE CONNECTION` | Secret options show as `*********(redacted)`; a literal secret is never echoed back | — |
+| UC REST API `POST /unity-catalog/connections` | ✅ with the new `catalog.connections` scope (the call reached the credential check) | ❌ "does not have CREATE CONNECTION on Metastore" |
+| `CREATE CONNECTION` in SQL without the privilege | — | ❌ `PERMISSION_DENIED: … does not have CREATE CONNECTION on Metastore 'metastore_aws_us_west_2'`: a clear refusal, nothing half-created |
+| Write a secret (`secrets/put`) | ❌ "Provided OAuth token does not have required scopes: secrets": **no app scope covers secrets** | ❌ no permission on the scope (it has no ACL there) |
+
+**Other findings**
+- **Unity Catalog checks OAuth credentials when a connection is created** (the token exchange runs at `CREATE`; a wrong client secret fails with `UC_CONNECTION_OAUTH_EXCHANGE_FAILED`, AADSTS7000215). Creating a connection is therefore its own first credential test.
+- **The app's scopes** are now `sql`, `catalog.connections`, `catalog.catalogs` (plus the defaults `iam.access-control:read`, `iam.current-user:read`). Apps can't request a `secrets` scope (Databricks Apps docs, "Supported scopes").
+- **Query history:** every statement in this workspace's query history shows `<REDACTED>` as its text (system table and API, all statements). The statements are attributed to the signed-in user and the app's statements to its own identity, so audit attribution is right. Other workspaces may keep statement text, so **a secret must never be put into SQL text**; use `secret(...)` or the REST API body.
+
+**Answer to PLAN.md §8 question 17:** everything runs as the signed-in admin except writing a secret into a secret scope. Two ways to avoid that one step:
+1. **The connection holds the secret.** Create the connection through the UC REST API as the admin (`catalog.connections` scope), with the secret in the request body. Unity Catalog stores it, redacts it, and checks it at creation. No secret scope and no service-principal privilege are involved; rotating means updating the connection.
+2. **A secret scope written by the app.** The app's service principal gets WRITE on a dedicated scope (for example `recon-studio-connections`) and writes the secret there, and the connection references it with `secret(...)`. This works for both connection types, but WRITE includes READ, so the app's identity could read every connection secret.
+
 ## Go/no-go status (Databricks → Databricks scope)
-**Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. Still open: SQL Server source (S2, S3 source side, S6) and the DBU numbers (S8).
+**Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. Still open: SQL Server source (S3 source side, S6; S2 ✅ on a Fabric SQL stand-in). S8 is done (see above).
 
 ## Pending
-- S2, S3 (SQL Server side), S6: SQL Server source pending from the team (database `recon_test`).
+- S3 (SQL Server side), S6: run against the Fabric SQL stand-in (`recon_fabric_sqltest`) before the trial ends; a lasting SQL Server is still pending from the team.
 - S9: Lakebridge support position.

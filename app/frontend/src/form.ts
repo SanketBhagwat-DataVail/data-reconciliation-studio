@@ -208,6 +208,7 @@ export function fromConfig(c: any, s: Suggestion): Form {
   f.maxMismatchPct = String(c.thresholds?.max_mismatch_pct ?? 0);
   f.maxMissingPct = String(c.thresholds?.max_missing_pct ?? 0);
   f.maxRowCountDiffPct = String(c.thresholds?.max_row_count_diff_pct ?? 0);
+  // Not a user choice (PLAN §2): kept so an older pinned engine survives an edit unchanged.
   f.engine = c.engine ?? "auto";
   f.fullDetail = Boolean(c.full_detail);
   f.sampleCap = String(c.mismatch_sample_cap ?? 10000);
