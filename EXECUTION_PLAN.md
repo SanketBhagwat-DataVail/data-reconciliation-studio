@@ -104,7 +104,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 
 **Goal:** a new source or target of a supported type is added, tested and granted entirely in the app (PLAN.md §5, "Connections"). SQL Server is the first real one.
 
-#### C0. Spike (2 days), go/no-go for the design
+#### C0. Spike (2 days), go/no-go for the design — ✅ 2026-12-15 (046f7e9)
+**Result:** connections, foreign catalogs, grants and tests all run as the signed-in admin. Writing to a secret scope does not (no app scope covers secrets), so the **connection holds the secret** (user decision), sent through the UC REST API. The steps below are kept as the record of what was tested.
 - Create a SQL Server-type UC connection, a foreign catalog and an HTTP connection with `secret(...)` from the app, **as the signed-in user** (on-behalf-of-user token). Find the scopes the app needs.
 - Write a secret to the `recon-studio` scope from the app; confirm the value can never be read back through the app.
 - Confirm a non-admin gets a clear refusal, not a partial object.
@@ -132,7 +133,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 
 #### C5. End to end with SQL Server
 - Connect, test, grant and run a comparison against `recon_test` with no code change. S2 is already proven by CLI against the Fabric SQL stand-in (§6, 2026-12-15); C5 repeats it through the app.
-- SQL Server form fields for service-principal sign-in (from the API, not in the docs): `host`, `port`, `client_id`, `client_secret`, `token_endpoint`, `oauth_scope`; no `user`. To check in C0/C1: whether `client_secret` accepts a `secret(...)` reference instead of the value.
+- SQL Server form fields for service-principal sign-in (from the API, not in the docs): `host`, `port`, `client_id`, `client_secret`, `token_endpoint`, `oauth_scope`; no `user`. The `client_secret` value is sent through the UC REST API (C0 decision), never as SQL text.
+- Run the S3 source side (Lakebridge over this connection, `uc_connection_name`) and S6 (collation cases) here, early, while the Fabric stand-in exists; they settle PLAN.md §8 #15 and the final go/no-go.
 - Rotation runbook for connection credentials.
 
 ## 4. Phase 2 and 3
@@ -140,7 +142,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client report, Genie + AI narrative, Teams, trends (Phase 2); sign-off, rule library, ServiceNow/Jira, templates (Phase 3).
 
 **Any-source intake (PLAN.md §5):**
-- Phase 2: the intake-connector framework, file sources (CSV, Excel, Parquet, JSON, QVD), and the **Power BI connector with measure checks** (§4a).
+- Phase 2a: the intake-connector framework and the **Power BI connector with measure checks** (§4a).
+- Phase 2b: file sources (CSV, Excel, Parquet, JSON, QVD, SharePoint via Graph), placement proposed.
 - Phase 3: application sources (Lakeflow Connect), Qlik Sense, QlikView and Tableau. These reuse the same connector contract.
 
 ## 4a. Phase 2a — Power BI connector and measure checks
@@ -158,7 +161,7 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 ### Prerequisites (we provide them)
 | # | Item | Notes |
 |---|---|---|
-| PB-P1 | Entra ID app registration (service principal) with a client secret or certificate | Secret stored in a Databricks secret scope, or in a UC connection if PB2 confirms it works |
+| PB-P1 | Entra ID app registration (service principal) with a client secret or certificate | Secret held in the UC HTTP connection, entered through the Connections screen (decided after C0). The dev scope `recon-studio` was spike-only |
 | PB-P2 | Tenant settings: service principals allowed to use Power BI/Fabric APIs; "Dataset Execute Queries REST API" enabled; XMLA read enabled (fallback path) | Tenant admin, scoped to a security group containing the service principal |
 | PB-P3 | Test workspace on **Premium/Fabric capacity**, service principal added as **Contributor** | Contributor is the lowest role that bypasses RLS (RLS applies to Viewers only) |
 | PB-P4 | Sample semantic model `recon_orders_demo` built on `sandbox.recon_test.orders_target`, with base measures (`Sales Amount`, `Order Count`) and one time-intelligence measure (`Sales YTD`) | Seeded differences come from the existing manifest |
@@ -266,7 +269,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 |---|---|---|---|
 | PB-P1 Service principal | ✅ Verified | Users can register apps; a token was issued for the Power BI API | The secret expires in 90 days; rotation is in PB6 |
 | PB-P2 Tenant settings | ✅ Mostly verified | The service principal called the Power BI REST API (`GET /groups`) and the Fabric API (`GET /workspaces`) from serverless: both returned HTTP 200, so service-principal API access is allowed **without an admin change** | The "Dataset Execute Queries REST API" setting is not visible to us; the first grid query confirms it. If it is off, we need the tenant admin |
-| PB-P3 Capacity and workspace | ✅ Verified (trial) | The workspace was created on the trial capacity | The trial is **for evaluation only and lasts 60 days**. An F SKU needs an **Azure subscription, and the account has none** |
+| PB-P3 Capacity and workspace | ✅ Verified (trial) | The workspace was created on the trial capacity | The trial is **for evaluation only and lasts 60 days**. An F SKU needs an Azure subscription: **the account has none** (re-checked 2026-12-15); F2 proposed once one exists |
 | PB-P3 Service principal as Contributor | ✅ Done 2026-12-14 | The "Add people" dialog accepts names or emails; the docs don't explicitly cover adding a service principal | Low. If the people picker cannot find the app, use the REST call `POST /groups/{id}/users` with `principalType: App` |
 | PB-P4 Sample model | ✅ Done 2026-12-14: `recon_orders_demo` published by the service principal through the Fabric item-definition API (no Desktop), job `recon-powerbi-sample-model` | Power BI Desktop is installed. The Databricks connector works with a workspace on AWS; Import mode needs no gateway | Desktop signs in to two tenants: Databricks as datavail.com, Power BI as DatavailDEV. That's fine, but scheduled refresh in the service would need stored Databricks credentials (not needed for the spike) |
 | PB-P5 Network | ✅ Verified | Serverless reached `login.microsoftonline.com`, `api.powerbi.com` and `api.fabric.microsoft.com` | — |
@@ -277,16 +280,16 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 | PB1 Config v2 | ✅ Feasible | A code change only; `ReconConfig` is pydantic with a version field | Keep the `content_hash()` of v1 configs stable (tested) |
 | PB2 Connector (DAX, paging, evidence) | ✅ Feasible | The pure parts are built and tested; the refresh-history API exists | `SUMMARIZECOLUMNS` drops all-blank rows, which `blank_equals_zero` handles |
 | PB3 Runner, in-memory read + DataComPy | ✅ Feasible | The runner and DataComPy are proven (M2, S7). DataComPy compares any Spark DataFrame, and measure grids are small (≤100k rows per page), so `createDataFrame` in memory is fine on serverless | Lakebridge cannot take in-memory DataFrames, so connector sides always route to DataComPy (already the rule) |
-| PB4 Wizard | ✅ Feasible | The app's wizard pattern exists (M4) | Listing workspaces and models runs as the service principal, so the app needs its own allow-list (PB0 decision) |
+| PB4 Wizard | ✅ Feasible | The app's wizard pattern exists (M4) | Listing workspaces and models goes through the UC HTTP connection, so only users with `USE CONNECTION` can list them (PB0 decision); no separate allow-list |
 | PB5 Results and evidence | ✅ Feasible | The investigation screens exist (M6) | — |
 | Four verdicts on existing checks | ✅ Feasible | The runner already records pass/fail per check, whether the detail is complete or sampled, the engine and the duplicate-gate stop (M2/M6) | A results-schema change (a verdict state plus a limits text) and the UI labels; existing runs map as: failed → Failed; gate stop → Couldn't compare; passed on Lakebridge or sampled → Passed with limits |
 | Measure check pinned to the model refresh time | ✅ Feasible | The refresh-history API returns the refresh end time; Delta `TIMESTAMP AS OF` reads that moment | Fails clearly if VACUUM has removed that history (covered by "Couldn't compare") |
 | PB6 Hardening | ✅ Feasible | — | Throttling: the service principal counts as one "user" for the 120 requests a minute, shared by all scheduled runs |
 
 **Blockers outside this plan:**
-1. **No Azure subscription** (re-checked 2026-12-15). This blocks an F SKU after the trial, and with it the Fabric SQL stand-in used for S2/S6. It must be raised with the team.
-2. **The trial ends about 2027-02-12.** PB0 to PB3 must finish before then, or a paid capacity must be in place by then.
-3. **Execute Queries tenant setting.** Most likely on; the first query proves it. If it is off, the DatavailDEV Fabric admin must enable it.
+1. **No Azure subscription on the DatavailDEV account** (re-checked 2026-12-15, "0 of 0"). Find it under another account or directory, get a role on it, or request one from Datavail billing; one in DatavailDEV keeps everything built so far as it is. Proposed, not decided: an F2 capacity for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance for C5/S3/S6 (PLAN.md §8 #1).
+2. **The trial ends about 2027-02-12.** It stops being a hard stop only if a subscription arrives and the F2 capacity and Azure SQL are in place: move `recon_orders_demo` and the SQL test data across before then. Without them, C2–C5 (with S3/S6) and PB3–PB6 must finish on the trial.
+3. ~~Execute Queries tenant setting~~: on, proven by the first grid query (2026-12-14).
 
 **Verdict:** the Power BI plan can be implemented as written for **models without RLS**. RLS models depend on proving XMLA from serverless, the first task of PB0. Everything else is either verified or a normal build step.
 
@@ -410,6 +413,13 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 - **C0 ✅** (Phase 1b spike, details in `spike/FINDINGS.md` C0): connections, foreign catalogs, `secret(...)` references (SQL Server and HTTP), grants and tests all run as the signed-in admin through SQL with the existing `sql` scope. The UC REST API works as the user with the new `catalog.connections` scope. Writing a secret can't run as the user (no app scope covers secrets). A principal without `CREATE CONNECTION` gets a clear refusal. UC checks OAuth credentials at creation. The temporary spike endpoint is removed; the app keeps the scopes `catalog.connections` and `catalog.catalogs`.
 - **Decision (user): the connection holds the secret.** C1 sends secrets to the UC REST API as the signed-in admin (`catalog.connections` scope), never in SQL text; no secret scope is written by the app.
 - **Wizard:** the "Comparison engine" choice is removed from the advanced options (user decision; PLAN.md §2: the engine is never a user choice). A pinned engine in an existing config is kept when it is edited.
+- **C1 ✅**: connection type registry (`app/backend/connection_types.py`).
+  - One declaration per type: form fields (kind, validation, default, shown only for a sign-in method), the UC connection type and option mapping, the foreign catalog, the test probe (C3) and how it appears in the wizard (C4).
+  - `sqlserver`: host, port, database, sign-in method (service principal: tenant, client ID, client secret → `client_id`/`client_secret`/`token_endpoint`/`oauth_scope`, the S2 option names; or SQL login: `user`/`password`), trust server certificate; plus a foreign catalog on the database. Wizard: browse its tables.
+  - `powerbi`: tenant, client ID, client secret → a UC HTTP connection to the Power BI REST API (the PB0/PB2 setup). Wizard: a Power BI model side.
+  - Builds the request bodies for the UC REST API (connection, foreign catalog), sent as the signed-in admin in C2. An edit without a secret keeps the stored one.
+  - **Secrets never come back:** the app shows a connection only through an allow-list of non-secret options. Checked on the workspace's real connections: `recon_fabric_sqltest` and `recon_pbi` are recognised; the system MCP connections are listed as not managed. UC itself returns no secret options.
+  - `GET /api/connection-types` serves the form schemas (no values); verified on the live app. 29 unit tests.
 
 ## 7. First execution session (proposed)
 
