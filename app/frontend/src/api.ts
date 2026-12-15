@@ -226,6 +226,45 @@ export interface VersionRow {
   created_at: string;
 }
 
+// ---------- connections (Phase 1b) ----------
+
+export interface ConnectionField {
+  key: string;
+  label: string;
+  kind: "text" | "number" | "guid" | "secret" | "choice" | "boolean";
+  required: boolean;
+  help: string;
+  default?: string;
+  choices?: { value: string; label: string }[];
+  show_if?: { field: string; equals: string };
+}
+
+export interface ConnectionTypeSchema {
+  key: string;
+  label: string;
+  description: string;
+  fields: ConnectionField[];
+  foreign_catalog: boolean;
+  test: string;
+  wizard: string;
+}
+
+export interface ConnectionView {
+  name: string;
+  type: string | null;
+  type_label: string;
+  managed: boolean;
+  owner: string | null;
+  comment: string | null;
+  created_at: number | null;
+  updated_at: number | null;
+  /** Non-secret values only; secrets are never sent back. */
+  values: Record<string, string>;
+  archived_at: string | null;
+  last_test: { at: string; ok: boolean; message: string } | null;
+  catalog?: string | null;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -268,6 +307,21 @@ export interface ScheduleIn {
 
 export const api = {
   me: () => get<{ user: string }>("/api/me"),
+  connectionsAccess: () => get<{ admin: boolean }>("/api/connections/access"),
+  connectionTypes: () => get<ConnectionTypeSchema[]>("/api/connection-types"),
+  connections: (archived: boolean) =>
+    get<{ items: ConnectionView[] }>(`/api/connections${archived ? "?archived=true" : ""}`),
+  connection: (name: string) =>
+    get<ConnectionView>(`/api/connections/${encodeURIComponent(name)}`),
+  createConnection: (body: { type: string; name: string; values: Record<string, unknown> }) =>
+    post<ConnectionView>("/api/connections", body),
+  updateConnection: (name: string, values: Record<string, unknown>) =>
+    put<ConnectionView>(`/api/connections/${encodeURIComponent(name)}`, { values }),
+  archiveConnection: (name: string, restore: boolean) =>
+    post<ConnectionView>(
+      `/api/connections/${encodeURIComponent(name)}/archive${restore ? "?restore=true" : ""}`,
+      {},
+    ),
   definitions: () =>
     get<{ definitions: DefinitionListItem[]; warnings: string[] }>("/api/definitions"),
   definition: (id: string) =>

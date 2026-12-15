@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api";
+import { ConnectionFormPage, ConnectionsPage } from "./connections";
 import { DefinitionPage, DefinitionsPage, RunPage } from "./pages";
 import "./styles.css";
 import { ErrorBoundary } from "./ui";
@@ -24,6 +25,10 @@ function Route({ path: full }: { path: string }) {
   const [path, query = ""] = full.split("?");
   const params = new URLSearchParams(query);
   if (path === "/new") return <WizardPage />;
+  if (path === "/connections") return <ConnectionsPage />;
+  if (path === "/connections/new") return <ConnectionFormPage />;
+  const c = path.match(/^\/connections\/([^/]+)$/);
+  if (c) return <ConnectionFormPage name={decodeURIComponent(c[1])} />;
   let m = path.match(/^\/definitions\/([^/]+)\/edit$/);
   if (m) return <WizardPage key={m[1]} definitionId={decodeURIComponent(m[1])} />;
   m = path.match(/^\/definitions\/([^/]+)$/);
@@ -42,8 +47,10 @@ function Route({ path: full }: { path: string }) {
 function App() {
   const path = useHashPath();
   const [user, setUser] = useState<string | null>(null);
+  const [connAdmin, setConnAdmin] = useState(false);
   useEffect(() => {
     api.me().then((r) => setUser(r.user), () => setUser(null));
+    api.connectionsAccess().then((r) => setConnAdmin(r.admin), () => setConnAdmin(false));
   }, []);
   return (
     <>
@@ -51,6 +58,10 @@ function App() {
         <a className="brand" href="#/">
           Data Reconciliation Studio
         </a>
+        <nav className="nav">
+          <a href="#/">Reconciliations</a>
+          {connAdmin && <a href="#/connections">Connections</a>}
+        </nav>
         {user && <span className="user">{user}</span>}
       </header>
       <main>

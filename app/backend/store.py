@@ -70,6 +70,20 @@ CREATE TABLE IF NOT EXISTS recon.schedule (
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
 
+-- The app's own record of a Unity Catalog connection (Phase 1b). The connection and
+-- its secret live in UC; this holds only what UC doesn't: archive state, last test.
+CREATE TABLE IF NOT EXISTS recon.connection_meta (
+    name              text PRIMARY KEY,
+    type              text,
+    archived_at       timestamptz,
+    archived_by       text,
+    last_test_at      timestamptz,
+    last_test_ok      boolean,
+    last_test_message text,
+    updated_by        text NOT NULL,
+    updated_at        timestamptz NOT NULL DEFAULT now()
+);
+
 -- Config versions and audit events are append-only.
 CREATE OR REPLACE FUNCTION recon.forbid_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -330,6 +344,43 @@ class Store:
 
     def delete_schedule(self, conn, definition_id: str) -> None:
         conn.execute("DELETE FROM recon.schedule WHERE definition_id = %s", (definition_id,))
+
+    # ---------- connections (Phase 1b) ----------
+
+    def connection_meta(self) -> dict[str, dict]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT name, type, archived_at, archived_by, last_test_at, last_test_ok,"
+                " last_test_message FROM recon.connection_meta"
+            ).fetchall()
+        return {r["name"]: dict(r) for r in rows}  # the pool returns rows as dicts
+
+    def connection_changed(
+        self,
+        name: str,
+        ctype: str | None,
+        actor: str,
+        action: str,
+        details: dict,
+        archived: bool | None = None,
+    ) -> None:
+        """Record a change to a connection (create, update, archive, restore) and audit
+        it in the same transaction. `details` must not hold secrets."""
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute(
+                "INSERT INTO recon.connection_meta (name, type, updated_by) VALUES (%s, %s, %s)"
+                " ON CONFLICT (name) DO UPDATE SET type = COALESCE(EXCLUDED.type,"
+                " recon.connection_meta.type), updated_by = EXCLUDED.updated_by,"
+                " updated_at = now()",
+                (name, ctype, actor),
+            )
+            if archived is not None:
+                conn.execute(
+                    "UPDATE recon.connection_meta SET archived_at = CASE WHEN %s THEN now()"
+                    " END, archived_by = CASE WHEN %s THEN %s END WHERE name = %s",
+                    (archived, archived, actor, name),
+                )
+            self.audit(conn, actor, action, "connection", name, details)
 
 
 def _schedule_out(r: dict) -> dict:

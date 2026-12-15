@@ -261,3 +261,7 @@ h3 { font-size: 15px; margin: 20px 0 8px; }
 /* Verdicts */
 .badge.ok.limits { background: color-mix(in srgb, var(--ok-bg) 55%, var(--warn-bg)); }
 .compared { margin: 0 0 14px; font-size: 13px; }
+
+.nav { display: flex; gap: 16px; margin-left: 24px; margin-right: auto; }
+.nav a { color: inherit; opacity: 0.85; }
+.nav a:hover { opacity: 1; }

@@ -21,6 +21,8 @@ class Settings:
     runner_job_id: int | None  # recon-runner job; None disables Run now and schedules
     users_group: str = "recon-studio-users"
     investigators_group: str = "recon-studio-investigators"
+    # Who sees the Connections screen (besides workspace admins).
+    connection_admins_group: str = "admins"
 
     def results_table(self, name: str) -> str:
         return f"`{self.results_catalog}`.`{self.results_schema}`.`{name}`"
@@ -44,4 +46,5 @@ def load() -> Settings:
         investigators_group=os.environ.get(
             "RECON_INVESTIGATORS_GROUP", "recon-studio-investigators"
         ),
+        connection_admins_group=os.environ.get("RECON_CONNECTION_ADMINS_GROUP", "admins"),
     )

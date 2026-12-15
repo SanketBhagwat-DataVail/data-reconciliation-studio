@@ -252,6 +252,188 @@ def me(ctx: User) -> dict:
     return {"user": ctx.user}
 
 
+# ---------- connections (Phase 1b, C2) ----------
+# Every change runs as the signed-in admin; Unity Catalog checks their privileges.
+
+
+def _connection_admin(ctx: UserCtx) -> None:
+    from .connections import is_connection_admin
+
+    me = ctx.wh.client.current_user.me()
+    groups = [g.display for g in (me.groups or []) if g.display]
+    if not is_connection_admin(groups, ctx.s.settings.connection_admins_group):
+        raise HTTPException(
+            403,
+            "The Connections screen is for workspace admins and members of"
+            f" {ctx.s.settings.connection_admins_group}.",
+        )
+
+
+class ConnectionIn(BaseModel):
+    type: str | None = None  # on create
+    name: str | None = None  # on create
+    values: dict
+
+
+def _plain(e: Exception, action: str, secrets: list[str], owner: str | None = None):
+    from .connections import plain_error
+
+    p = plain_error(e, action, secrets, owner)
+    return HTTPException(p.status, p.message)
+
+
+@app.get("/api/connections/access")
+def connections_access(ctx: User) -> dict:
+    try:
+        _connection_admin(ctx)
+        return {"admin": True}
+    except HTTPException:
+        return {"admin": False}
+
+
+@app.get("/api/connections")
+def list_connections(ctx: User, archived: bool = False) -> dict:
+    from .connections import merge
+
+    _connection_admin(ctx)
+    infos = [c.as_dict() for c in ctx.wh.client.connections.list()]
+    return {"items": merge(infos, ctx.s.store.connection_meta(), archived)}
+
+
+def _connection_info(ctx: UserCtx, name: str) -> dict:
+    from databricks.sdk.errors import NotFound
+
+    try:
+        return ctx.wh.client.connections.get(name).as_dict()
+    except NotFound as e:
+        raise HTTPException(404, f"No connection named {name}") from e
+
+
+@app.get("/api/connections/{name}")
+def get_connection(name: str, ctx: User) -> dict:
+    from databricks.sdk.errors import NotFound
+
+    from .connections import merge
+
+    _connection_admin(ctx)
+    view = merge([_connection_info(ctx, name)], ctx.s.store.connection_meta(), True)[0]
+    if view["type"] == "sqlserver":
+        try:
+            cat = ctx.wh.client.catalogs.get(name)
+            view["values"]["database"] = (cat.options or {}).get("database", "")
+            view["catalog"] = cat.name
+        except NotFound:
+            view["catalog"] = None
+    return view
+
+
+@app.post("/api/connections")
+def create_connection(body: ConnectionIn, ctx: User) -> dict:
+    from databricks.sdk.service.catalog import ConnectionType as UcType
+
+    from . import connection_types as ct
+    from .connections import audit_values, secrets_of
+
+    _connection_admin(ctx)
+    try:
+        ctype = ct.get_type(body.type or "")
+        name = ct.check_name(body.name or "")
+        clean = ct.validate(ctype, body.values)
+    except ct.FormErrors as e:
+        raise HTTPException(400, {"message": "Check the form.", "errors": e.errors}) from e
+    secrets = secrets_of(ctype, clean)
+    req = ct.create_request(ctype, name, clean)
+    details = {"type": ctype.key, "values": audit_values(ctype, clean)}
+    ws = ctx.wh.client
+    try:
+        ws.connections.create(
+            name=name,
+            connection_type=UcType(req["connection_type"]),
+            options=req["options"],
+            comment=req["comment"],
+        )
+    except DatabricksError as e:
+        err = _plain(e, "add", secrets)
+        ctx.s.store.record(
+            ctx.user, "connection.refused", "connection", name, {**details, "reason": err.detail}
+        )
+        raise err from e
+    if ctype.foreign_catalog:
+        cat = ct.catalog_request(ctype, name, clean)
+        try:
+            ws.catalogs.create(
+                name=cat["name"],
+                connection_name=cat["connection_name"],
+                options=cat["options"],
+                comment=cat["comment"],
+            )
+        except DatabricksError as e:
+            # No half-made objects: remove the connection again.
+            try:
+                ws.connections.delete(name)
+            except DatabricksError:
+                log.warning("could not remove connection %s after a catalog failure", name)
+            err = _plain(e, "add", secrets)
+            ctx.s.store.record(
+                ctx.user,
+                "connection.refused",
+                "connection",
+                name,
+                {**details, "reason": err.detail},
+            )
+            raise err from e
+    ctx.s.store.connection_changed(name, ctype.key, ctx.user, "connection.create", details)
+    return get_connection(name, ctx)
+
+
+@app.put("/api/connections/{name}")
+def update_connection(name: str, body: ConnectionIn, ctx: User) -> dict:
+    """Edit, including rotating a secret: Unity Catalog needs the secrets with every
+    change, so the form always carries them."""
+    from . import connection_types as ct
+    from .connections import audit_values, secrets_of
+
+    _connection_admin(ctx)
+    info = _connection_info(ctx, name)
+    ctype = ct.type_of(info)
+    if ctype is None:
+        raise HTTPException(
+            400, "This connection isn't managed by the app; change it in Catalog Explorer."
+        )
+    try:
+        clean = ct.validate(ctype, body.values)
+    except ct.FormErrors as e:
+        raise HTTPException(400, {"message": "Check the form.", "errors": e.errors}) from e
+    secrets = secrets_of(ctype, clean)
+    details = {"type": ctype.key, "values": audit_values(ctype, clean)}
+    ws = ctx.wh.client
+    try:
+        ws.connections.update(name, options=ct.uc_options(ctype, clean))
+        if ctype.foreign_catalog:
+            cat = ws.catalogs.get(name)
+            if (cat.options or {}).get("database") != clean["database"]:
+                ws.catalogs.update(name, options={"database": clean["database"]})
+    except DatabricksError as e:
+        err = _plain(e, "change", secrets, info.get("owner"))
+        ctx.s.store.record(
+            ctx.user, "connection.refused", "connection", name, {**details, "reason": err.detail}
+        )
+        raise err from e
+    ctx.s.store.connection_changed(name, ctype.key, ctx.user, "connection.update", details)
+    return get_connection(name, ctx)
+
+
+@app.post("/api/connections/{name}/archive")
+def archive_connection(name: str, ctx: User, restore: bool = False) -> dict:
+    """Archived connections leave the wizard's list (C4); the UC connection and its
+    grants stay, so existing checks keep running until they are changed."""
+    _connection_admin(ctx)
+    _connection_info(ctx, name)
+    action = "connection.restore" if restore else "connection.archive"
+    ctx.s.store.connection_changed(name, None, ctx.user, action, {}, archived=not restore)
+    return get_connection(name, ctx)
+
+
 @app.get("/api/connection-types")
 def connection_types(ctx: User) -> list[dict]:
     """The connection types the Connections screen can create (C1 registry): form fields,

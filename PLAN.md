@@ -25,7 +25,7 @@
 | Area | Status |
 |---|---|
 | Phase 0 spike, Databricks → Databricks | **Go (provisional).** Both engines correct against the seeded differences at 10M rows |
-| Connections screen (Phase 1b, C0–C5) | **In progress.** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI). Next: C2, the screen |
+| Connections screen (Phase 1b, C0–C5) | **In progress.** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI), C2 ✅ (the screen: add, edit/rotate, archive, as the signed-in admin). Next: C3, test connection |
 | Phase 0 spike, SQL Server source (S2, S3 source side, S6) | **S2 ✅ (2026-12-15)** against a stand-in: a **Fabric SQL database** (`recon_test` in `recon-pb0`, Azure SQL engine, collation `SQL_Latin1_General_CP1_CI_AS`) read from serverless through a UC SQL Server connection signed in as the service principal `recon-studio-pbi`. S3 source side and S6 ⏳ next. The stand-in lives on the Fabric trial (ends about 2027-02-12) |
 | Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
 | MVP M1–M7 | ✅ Built and verified in dev, **merged to `main`** with the four verdicts (pull requests up to #4). PB0–PB2 and C0–C1 are on `pb0-powerbi-spike`, not yet merged. `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |

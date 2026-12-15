@@ -420,6 +420,15 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - Builds the request bodies for the UC REST API (connection, foreign catalog), sent as the signed-in admin in C2. An edit without a secret keeps the stored one.
   - **Secrets never come back:** the app shows a connection only through an allow-list of non-secret options. Checked on the workspace's real connections: `recon_fabric_sqltest` and `recon_pbi` are recognised; the system MCP connections are listed as not managed. UC itself returns no secret options.
   - `GET /api/connection-types` serves the form schemas (no values); verified on the live app. 29 unit tests.
+- **C2 ✅**: Connections screen (`#/connections`; `app/backend/connections.py`, routes in `main.py`, `app/frontend/src/connections.tsx`).
+  - For workspace admins and members of `RECON_CONNECTION_ADMINS_GROUP` (default `admins`); others don't see the link, and the API answers 403.
+  - List: every UC connection the admin can see, with type, owner, last test (C3) and archive state; connections the app doesn't manage (e.g. the system MCP connections) are listed but not editable.
+  - Add: a form generated from the C1 registry; the connection is created through the UC REST API as the signed-in admin, then for SQL Server its foreign catalog. If the catalog fails, the connection is removed again, so nothing is half-made.
+  - Edit and rotate are one action: **Unity Catalog refuses an update without the secret** ("must include the following option(s): client_secret", checked 2026-12-15), so the form always asks for the secret again. Secret inputs are write-only and cleared after each save.
+  - Archive and restore: recorded in Lakebase (`recon.connection_meta`); the UC connection and its grants stay, so existing checks keep running. Archived connections are hidden unless asked for, and will leave the wizard's list (C4).
+  - UC errors in plain words, with secret values scrubbed: wrong client secret, unknown client or tenant, missing `CREATE CONNECTION` / `CREATE CATALOG`, someone else's connection, name taken. Every create, update, archive, restore and refusal is audited without secrets.
+  - Verified on the live app: list and detail (`recon_fabric_sqltest` with its catalog and database, `recon_pbi`), no secret in any answer; create with a wrong secret → "Microsoft Entra rejected the client secret", nothing created; bad form → the field named; editing a connection the app doesn't manage → refused; edit with a wrong secret or without one → refused, and the connection still works (`http_request` 200); archive → hidden from the default list, shown with "archived", restored. Not checked here: a successful create with a real secret through the app (it needs the secret typed in; the same REST call was proven in C0), and the screen in a browser (the TypeScript build passes).
+  - Found while testing: the Lakebase pool returns rows as dicts; fixed before sign-off.
 
 ## 7. First execution session (proposed)
 
