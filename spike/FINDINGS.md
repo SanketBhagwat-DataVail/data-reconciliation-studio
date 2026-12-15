@@ -230,7 +230,7 @@ Not verified from the docs: the F2 hourly price (use the Azure pricing calculato
 
 ## S2 — UC connection to SQL Server ✅ on a Fabric SQL stand-in (2026-12-15)
 
-No SQL Server instance has come from the team yet, and the DatavailDEV account has no Azure subscription (re-checked 2026-12-15), so Azure SQL is not possible. A **SQL database in Microsoft Fabric** (Azure SQL engine) on the trial capacity stands in. The user decided to try it first, with a free SQL Server as the fallback.
+No SQL Server instance has come from the team yet, and at the time of this test the DatavailDEV account showed no Azure subscription, so Azure SQL was not possible. (Later on 2026-12-15 the `MySQL-Team` subscription became available; see PLAN.md §1. An Azure SQL database there is proposed as the lasting instance.) A **SQL database in Microsoft Fabric** (Azure SQL engine) on the trial capacity stands in. The user decided to try it first, with a free SQL Server as the fallback.
 
 ### Set-up
 | Item | Value |
