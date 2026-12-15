@@ -171,6 +171,7 @@ def main() -> None:
     from recon_engine.connectors.powerbi import (
         Dimension,
         Measure,
+        OAuthTransport,
         PowerBIClient,
         build_grid_query,
         parse_grid_response,
@@ -184,7 +185,7 @@ def main() -> None:
         secret("pbi-client-id"),
         secret("pbi-client-secret"),
     )
-    pbi = PowerBIClient(tenant, client_id, client_secret)
+    pbi = PowerBIClient(OAuthTransport(tenant, client_id, client_secret))
     report: list[dict] = []
 
     def log(step, ok, detail):

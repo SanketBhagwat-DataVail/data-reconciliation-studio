@@ -18,13 +18,14 @@
 **Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
 **Done:** the Databricks-to-Databricks MVP is built and verified (M1–M7).
-**Next:** the SQL Server spike (waiting on an instance), then Phase 2a, Power BI measure checks.
+**Next:** Phase 1b, the **Connections** screen (credentials set up and tested in the app, no code per new source), then the SQL Server spike as its first real connection, then Phase 2a, Power BI measure checks.
 
 ## 1. Status
 
 | Area | Status |
 |---|---|
 | Phase 0 spike, Databricks → Databricks | **Go (provisional).** Both engines correct against the seeded differences at 10M rows |
+| Connections screen (Phase 1b, C0–C5) | **Planned, next** (user decision, 2026-12-15). Built before the SQL Server spike, so SQL Server is set up through the app |
 | Phase 0 spike, SQL Server source (S2, S3 source side, S6) | ⏳ Blocked: waiting for a SQL Server instance from the team |
 | Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
 | MVP M1–M7 | ✅ Built and verified in dev. Committed on branches `m3-app-skeleton` … `m7-hardening`, not yet merged to `main`; `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
@@ -210,6 +211,23 @@ Data that exists only inside a BI app (for example a `.qvw` with no QVD output) 
 - **Both sides are read at slightly different moments.** Mitigated by recording read timestamps and versions as evidence, and filtering both sides to the same business cutoff.
 - **Re-investigating an old run sees today's values for non-Delta sources.** That is acceptable for the "keys only" option, which says so. Fingerprints (step 3) show whether a row has changed since the run; a full snapshot (step 4) covers the rare cases where the old values themselves are required.
 
+### Connections: credentials set up in the app (decided 2026-12-15)
+**Principle: a new source or target of a supported type needs no code.** An admin adds it in the app, tests it, and grants access; users then pick it in the wizard like any other table.
+
+| Step | What happens |
+|---|---|
+| 1. Pick the system type | From the connector types we support (SQL Server first, then Power BI, then the rest) |
+| 2. Fill in a form | Each connector type declares its fields (host, port, database, login method, secret fields); the form is generated from that declaration |
+| 3. Store the credentials | **Databases:** a Unity Catalog connection (Lakehouse Federation), which Lakebridge needs anyway; UC holds the password. **APIs** (Power BI, SharePoint, Salesforce): a UC HTTP connection whose secret lives in the `recon-studio` secret scope and is referenced with `secret(...)`. Secrets are write-only in the app; nothing is kept in code or Lakebase |
+| 4. Test connection | A small probe per type (list schemas, a count, a token plus an API ping), reported in plain words: connected, wrong credentials, host not found, network blocked, no permission |
+| 5. Grant access | `USE CONNECTION` to users or groups from the app; database connections also get a foreign catalog so their tables browse like any UC table |
+
+**Still needs code, once per new system type:** a connector type we have never supported (e.g. Tableau). After that, every instance of it is set up in the app.
+
+**Outside the app:** network access (firewall, IP allow-list, private link) is IT's job; the connection test detects and names it. Creating connections needs UC admin rights (`CREATE CONNECTION`, `CREATE CATALOG`), so the Connections screen is admin-only and acts **as the signed-in user**; regular users only pick connections granted to them.
+
+**Preferred login methods:** service principals or OAuth; personal passwords only when the system offers nothing else. Rotating a credential is an edit plus a re-test in the app.
+
 ### What can be compared at each layer
 Semantic models hold **business numbers** (measures sliced by dimensions), not raw rows, so they are compared at measure level only (§2, consumption layer). The comparison level depends on the pair:
 
@@ -254,6 +272,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | Audit: config versions, runs, cancellations, refused runs and schedules, schedule changes, exports (reads: UC audit, as the user) | ✅ (M7 review) |
 | **`sandbox.recon_lakebridge` holds raw, unmasked values.** Restricted to the runner identity: `recon-setup` revokes every other direct grant. The catalog owner and catalog-wide grants still reach it; `strict_catalog_check` makes setup fail on them (on in prod) | ✅ (M7) |
 | Results readable by the account group `recon-studio-users`; stored values in `recon_mismatch` behind a column mask (`recon-studio-investigators` only, others see `[hidden]`); keys stay visible | ✅ (M7) |
+| Credentials only in Unity Catalog connections and the secret scope; write-only in the app, never in code, Lakebase, logs or audit payloads. Connections are created and granted as the signed-in admin; connection create, edit, test and grant are audited | Planned (Phase 1b) |
 | No free-form custom SQL in v1; the AI layer only sees counts, column names and masked samples | Policy |
 
 ## 7. Phases
@@ -280,6 +299,13 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | SQL Server source end to end | After S2 |
 | Keyless row-hash checks (Lakebridge `row`) | Not started |
 | Archive a definition from the app | Not started |
+
+### Phase 1b — Connections (decided 2026-12-15; before the SQL Server spike)
+- Connector type registry: each type declares its form fields, how its credentials are stored, and its test probe. First types: SQL Server and Power BI.
+- Admin Connections screen: add, edit and rotate credentials, test, grant `USE CONNECTION`, create the foreign catalog for databases.
+- Wizard lists only the connections the user can use.
+- **Done when** a SQL Server instance is connected, tested and compared entirely through the app (this also completes spike S2).
+- Slices C0–C5 in EXECUTION_PLAN §3a.
 
 ### Phase 2a — Power BI measure checks (decided; starts first)
 - Intake-connector framework: one connector contract for the source and target sides, returning in-memory DataFrames and evidence (no staging); Lakebridge working-data clean-up.
@@ -330,6 +356,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | Can a Lakebridge check say "Passed"? | Only "Passed with limits", because it never compares trailing spaces (§3) |
 | Which moment does a measure check compare? | The model's last refresh. The Databricks side is read at the Delta version current at that time (§5) |
 | Grants model for the results schema? | **One account group** (user decision): `recon-studio-users` reads results; `recon-studio-investigators` also sees stored values (column mask). Applied by the `recon-setup` job (M7) |
+| How are credentials for a new source handled? | **In the app, no code** (user decision, 2026-12-15): an admin Connections screen stores them in UC connections and the secret scope, tests them and grants access (§5, Phase 1b) |
 | How do users get access to a Power BI connection? | **Unity Catalog HTTP connection** (user decision, 2026-12-15): it holds the service principal's credentials, and a `USE CONNECTION` grant decides who may use it. Verified in PB0 |
 | What does a comparison cost? | About 1 DBU (under $0.55 at list price) per 10M-row comparison, with either engine; a run stopped at the duplicate-key gate about 0.34 DBU (S8) |
 
@@ -350,6 +377,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | 13 | Data that exists only inside a BI app (a `.qvw` with no QVD output) needs the tool's export or API; no solution yet | Us | BI-tool sources |
 | 14 | ~~Power BI query limits~~: measured in PB0 (2026-12-15): 100k rows, floor(1M / columns) rows, 15 MB; over a limit the answer is HTTP 200 with partial rows and a table error; 120 requests a minute | Us | — (closed) |
 | 15 | Default engine for SQL Server sources (case-insensitive collation): DataComPy through Federation, or Lakebridge with transformations? | Us, from spike S6 | SQL Server in the MVP |
+| 17 | Can the app create UC connections, foreign catalogs and secrets **as the signed-in admin** (on-behalf-of-user scopes), or must part of it run as the app's service principal? | Us, from C0 | Phase 1b design |
 | 16 | Do models with RLS work through XMLA as the service principal from serverless? | Us, from PB0 | Power BI models with RLS |
 
 ## 9. Risks

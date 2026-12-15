@@ -11,7 +11,7 @@ Each step ends with something that runs and is checked. We do Phase 0 (spike) fi
 | P1 | Databricks CLI auth | ✅ `target` profile re-authenticated (2026-12-09) | — |
 | P2 | Python 3.11+ | ✅ Python 3.12.10 + uv 0.13 (winget). PyPI is very slow on this network | Use `UV_SYSTEM_CERTS=1`, long timeouts |
 | P3 | Workspace features | ✅ Unity Catalog (metastore, default catalog `sandbox`), Databricks Apps (19 apps deployed), Lakebase autoscaling projects (`databricks postgres`, 12 projects), SQL warehouses incl. `Serverless Starter Warehouse` | Serverless jobs assumed; confirmed in S4 |
-| P4 | SQL Server source | ❌ No SQL Server UC connection exists (only system HTTP/MCP connections) | Provision SQL Server reachable from AWS workspace + create UC connection |
+| P4 | SQL Server source | ❌ No SQL Server UC connection exists (only system HTTP/MCP connections) | Provision SQL Server reachable from AWS workspace; create its UC connection **through the app** (Phase 1b, §3a) |
 | P5 | Unity Catalog location | Others create schemas in `sandbox` | Use `sandbox.recon_test` (seed data) and `sandbox.recon_results` (normalized results); confirm CREATE SCHEMA works |
 | P6 | Git repo | ✅ `git init` (branch `main`), no remote yet | Add remote |
 
@@ -99,6 +99,40 @@ Each slice runs end to end (config → run → result visible) before the next o
 ### M7. Hardening (week 8)
 - Audit coverage review, column masks on `recon_mismatch`, error states in UI, `prod` DAB target, runbook.
 - **Done:** security checklist (PLAN.md §6) passes item by item.
+
+## 3a. Phase 1b — Connections screen (about 2–3 weeks), slices in build order
+
+**Goal:** a new source or target of a supported type is added, tested and granted entirely in the app (PLAN.md §5, "Connections"). SQL Server is the first real one.
+
+#### C0. Spike (2 days), go/no-go for the design
+- Create a SQL Server-type UC connection, a foreign catalog and an HTTP connection with `secret(...)` from the app, **as the signed-in user** (on-behalf-of-user token). Find the scopes the app needs.
+- Write a secret to the `recon-studio` scope from the app; confirm the value can never be read back through the app.
+- Confirm a non-admin gets a clear refusal, not a partial object.
+- **Done when:** a findings section in `spike/FINDINGS.md` records which steps run as the user and which, if any, must run as the app's service principal (PLAN.md §8 question 17).
+
+#### C1. Connector type registry (days 3–5)
+- One declaration per type: system type, form fields with validation, credential storage (UC connection options or secret scope), test probe, and how it appears in the wizard.
+- Types: `sqlserver` (UC connection + foreign catalog) and `powerbi` (UC HTTP connection, reusing the PB0 setup).
+- Unit tests: the form schema per type, and that secret fields never appear in any API response.
+
+#### C2. Connections screen (week 2)
+- Admin-only page: list connections (from UC, with type, owner, last test result), add, edit, rotate credentials, archive.
+- Forms generated from the registry; secret inputs are write-only ("set" / "replace", never shown).
+- Created and changed as the signed-in user; missing `CREATE CONNECTION` / `CREATE CATALOG` is shown in plain words.
+
+#### C3. Test connection (week 2)
+- Probe per type, from the app: database = list schemas through the foreign catalog plus one `count(*)`; API = token request plus a ping endpoint.
+- Errors mapped to plain words: wrong credentials, host not found, network blocked or timed out, no permission, feature not enabled (`remote_query`).
+- Last test time and result stored in Lakebase; every test audited (no secrets in the payload).
+
+#### C4. Access and the wizard (week 3)
+- Grant and revoke `USE CONNECTION` (and `USE CATALOG` on the foreign catalog) to users or groups from the app.
+- The wizard lists only connections the user can use; their tables browse like any UC table.
+- The runner's grant check (M5) includes the connection.
+
+#### C5. End to end with SQL Server (when the instance exists)
+- Connect, test, grant and run a comparison against `recon_test` with no code change. This completes spike S2 and unblocks S3/S6.
+- Rotation runbook for connection credentials.
 
 ## 4. Phase 2 and 3
 
@@ -270,6 +304,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 3. **Lakebase availability:** ✅ project `recon-studio` created (production branch, 0.5–1 CU, scales to zero after 5 minutes).
 4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
 5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal) and compare base measures; exceptions are decided per measure in the pilot.
+6. **Connections screen before the SQL Server spike:** ✅ (user decision, 2026-12-15). New sources of a supported type are set up in the app, with no code (§3a).
 
 ## 6. Progress log
 
@@ -354,6 +389,15 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - Rules: a model side needs a measure check; a measure check runs no row checks (they default to off), uses no join keys or column mappings, runs on DataComPy, and queries a model side unfiltered; SQL aggregates pass the same read-only expression gate as filters.
   - Version 1 is untouched: a config without v2 features stays `schema_version` 1 even when the field is omitted, and its JSON and `content_hash()` are byte-identical (the hashes of the three example configs are pinned in `tests/test_models_v2.py`).
   - Until PB3/PB4, the runner refuses a measure check and the app's validation reports "can't be set up in the app yet", so no v2 config is stored.
+- **PB2 ✅**: Power BI connector (`src/recon_engine/connectors/`).
+  - `base.py`: the connector contract, `read(spark, side, grain) -> SideRead(df, evidence)`, and `grain_for(config, side)` from a measure check. The DataFrame is built in memory; nothing is written.
+  - `powerbi.py`: requests go through the UC HTTP connection (`UCConnectionTransport`, `http_request`), or direct OAuth for spikes. Retries on 429/503 (60 s when the transport gives no `Retry-After`) and paces each client under 100 requests a minute.
+  - Paging: a count query first; when the grid is larger than one query may return (min(100k, floor(1M / columns)) rows), the rows per value of the first dimension are counted and packed into pages queried with `TREATAS`. A page over the byte limit is split in half. A single value over the limit fails with "use a coarser grain". **The pages must add up to the counted rows, or the read fails**, so a silently cut page can never reach the comparison.
+  - Types: dimensions follow their values (dates and times as `timestamp_ntz`, text when mixed); measures are doubles (the API sends JSON numbers).
+  - Evidence: connection, workspace and model ids, every DAX query, pages, rows, requests, start and end, and the model's last completed refresh (with a flag when a later refresh failed). The refresh is read before and after; if it changed during the read, the read fails.
+  - Found in the live test: `http_request` URL-encodes a `?` in the path, so query strings go in `params`; and a non-2xx answer raises `REMOTE_FUNCTION_HTTP_FAILED_ERROR` instead of returning the status, so the transport reads the status and the service's body from the error.
+  - Verified (job `recon-powerbi-read-test`, run 546143608640622): the Month × Region grid with `Sales Amount` and `Order Count` read through the connection equals Spark SQL on Delta version 3 (165 rows, 0 differences); forced paging (5 pages, 9 requests) gives the same grid; the connection carried an 11 MB answer (90,000 rows) in 7.5 s.
+  - Dev connection `recon_pbi` created by the test job (owned by the deployer, client secret referenced with `secret('recon-studio', 'pbi-client-secret')`). Grants to users come with PB4/PB5.
 
 ## 7. First execution session (proposed)
 

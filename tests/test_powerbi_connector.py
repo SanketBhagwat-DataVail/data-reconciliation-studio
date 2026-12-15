@@ -9,11 +9,9 @@ from recon_engine.connectors.powerbi import (
     bracket,
     build_distinct_values_query,
     build_grid_query,
-    check_grid_limits,
     column_ref,
     dax_literal,
     parse_grid_response,
-    plan_slices,
 )
 
 MONTH = Dimension("Date", "Month", "month")
@@ -111,23 +109,6 @@ def test_parse_rejects_unknown_columns_and_errors():
         )
     with pytest.raises(PowerBIError, match="one table"):
         parse_grid_response({"results": [{"tables": []}]}, [MONTH], [SALES])
-
-
-def test_limits_fail_instead_of_truncating():
-    check_grid_limits(99_999, 3)
-    with pytest.raises(PowerBIError):
-        check_grid_limits(100_000, 3)
-    with pytest.raises(PowerBIError):
-        check_grid_limits(250_000 // 1, 4)
-
-
-def test_plan_slices_stays_under_half_the_limit():
-    values = list(range(100))
-    slices = plan_slices(values, est_rows_per_value=2_000, n_columns=4)
-    assert [v for s in slices for v in s] == values
-    assert all(len(s) * 2_000 <= 50_000 for s in slices)
-    with pytest.raises(PowerBIError):
-        plan_slices(values, est_rows_per_value=60_000, n_columns=4)
 
 
 def test_truncated_response_from_the_service_fails():

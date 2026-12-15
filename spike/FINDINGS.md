@@ -220,6 +220,11 @@ Not verified from the docs: the F2 hourly price (use the Azure pricing calculato
 - **Metadata needs no XMLA:** INFO functions for measures in the wizard, Fabric `getDefinition` as the fallback.
 - **Credentials can live in a UC HTTP connection,** governed by `USE CONNECTION` grants, so access to a Power BI connection is a Unity Catalog grant instead of an app allow-list. The trade-off: `http_request` runs in SQL and returns text, so the runner would call it through Spark SQL.
 
+### UC HTTP connection as the transport (PB2, 2026-12-15)
+- `http_request` URL-encodes a `?` in `path`; pass query strings in `params` (a `map<string,string>`).
+- A non-2xx answer raises `REMOTE_FUNCTION_HTTP_FAILED_ERROR` ("failed with code 404 … error message '<body>'") instead of returning `status_code`; there are no response headers, so `Retry-After` is not available.
+- Large answers are fine: 90,000 rows, 11 MB, in 7.5 s.
+
 ### Still open
 - **RLS models** (set aside for now): `executeQueries` as the service principal is documented to fail; XMLA as the service principal is untested.
 

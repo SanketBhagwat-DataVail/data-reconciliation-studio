@@ -30,6 +30,7 @@ def main() -> None:
     from recon_engine.connectors.powerbi import (
         Dimension,
         Measure,
+        OAuthTransport,
         PowerBIClient,
         PowerBIError,
         build_grid_query,
@@ -51,11 +52,12 @@ def main() -> None:
             report.append({"step": name, "ok": False, "error": str(e)[:800]})
             return None
 
-    client = PowerBIClient(
+    transport = OAuthTransport(
         secret("pbi-tenant-id"), secret("pbi-client-id"), secret("pbi-client-secret")
     )
+    client = PowerBIClient(transport)
 
-    step("egress_and_token", lambda: {"token_length": len(client._get_token())})
+    step("egress_and_token", lambda: {"token_length": len(transport._get_token())})
 
     groups = step(
         "powerbi_list_workspaces",
@@ -67,7 +69,7 @@ def main() -> None:
 
     def fabric_workspaces():
         req = urllib.request.Request(f"{FABRIC_API}/workspaces")
-        req.add_header("Authorization", f"Bearer {client._get_token()}")
+        req.add_header("Authorization", f"Bearer {transport._get_token()}")
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return [w.get("displayName") for w in json.load(resp).get("value", [])]
