@@ -207,7 +207,7 @@ The run evidence records which step was used.
 Data that exists only inside a BI app (for example a `.qvw` with no QVD output) still needs that tool's export or API, and the export is the source.
 
 **Trade-offs of comparing in place:**
-- **The live source is read every run.** Mitigated by push-down (hashes, aggregates), aggregates first, JDBC partitioning and off-peak schedules.
+- **The live source is read every run.** Mitigated by push-down (hashes, aggregates), aggregates first, reads split by key range or partition, and off-peak schedules.
 - **Both sides are read at slightly different moments.** Mitigated by recording read timestamps and versions as evidence, and filtering both sides to the same business cutoff.
 - **Re-investigating an old run sees today's values for non-Delta sources.** That is acceptable for the "keys only" option, which says so. Fingerprints (step 3) show whether a row has changed since the run; a full snapshot (step 4) covers the rare cases where the old values themselves are required.
 
@@ -226,7 +226,7 @@ Data that exists only inside a BI app (for example a `.qvw` with no QVD output) 
 
 **Outside the app:** network access (firewall, IP allow-list, private link) is IT's job; the connection test detects and names it. Creating connections needs UC admin rights (`CREATE CONNECTION`, `CREATE CATALOG`), so the Connections screen is admin-only and acts **as the signed-in user**; regular users only pick connections granted to them.
 
-**Preferred login methods:** service principals or OAuth; personal passwords only when the system offers nothing else. Rotating a credential is an edit plus a re-test in the app.
+**Preferred login methods:** service principals or OAuth; personal passwords only when the system offers nothing else. **One service principal per system, read-only** (e.g. `db_datareader`); dev reuses `recon-studio-pbi` for both Power BI and the SQL stand-in, which is not done for clients. Rotating a credential is an edit plus a re-test in the app.
 
 ### What can be compared at each layer
 Semantic models hold **business numbers** (measures sliced by dimensions), not raw rows, so they are compared at measure level only (§2, consumption layer). The comparison level depends on the pair:
@@ -252,7 +252,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 
 **Rule: compare unfiltered data (decided).** A measure check compares the source and target data as they are. It does not test filters or row-level security in the semantic model.
 - The DAX or Qlik query contains no filters other than those configured identically on both sides.
-- The query runs as the connector's **service principal** with a workspace role above Viewer, so RLS does not restrict what it sees. In Power BI, RLS applies only to the Viewer role.
+- The query runs as the connector's **service principal** with a workspace role above Viewer, so RLS does not restrict what it sees. In Power BI, RLS applies only to the Viewer role. But `executeQueries` refuses a service principal on any model that has RLS defined, so for now only models **without RLS** are supported (§8 #16).
 - The query, grain and identity are still recorded with each run as evidence.
 - **Measures with built-in logic** (time intelligence, currency conversion, calendar shifts) are compared at their **base measure** by default (decided). For example, compare `Sales Amount` rather than `Sales YTD`. Any exception, where the same logic is written on the Databricks side, is decided measure by measure during the pilot.
 
@@ -349,7 +349,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | Do we copy source or target data to compare it? | **No** (user decision): compare in place, store results and evidence, not data. Mismatch records are masked, capped and retained for a limited time, with a "keys only" option. When that is not enough, escalate in order: reuse an existing copy (Bronze), then fingerprints (salted row hashes, no values), then a full snapshot only as a governed last resort (§5) |
 | Are snapshots allowed? | **Only as step 4 of the escalation order** (user decision): written reason, admin approval, 30-day auto-delete, masked columns, restricted schema, audited access (§5) |
 | Which semantic-model tool comes first? | **Power BI** (user decision) |
-| How does the connector get access in client tenants? | **We provide it** (user decision): a service principal, the API enabled by the tenant admin, and Premium/Fabric capacity for the XMLA endpoint |
+| How does the connector get access in client tenants? | **We provide it** (user decision): a service principal, the API enabled by the tenant admin, and Premium/Fabric capacity |
 | Do measure checks test semantic-model filters or RLS? | **No** (user decision). Compare unfiltered source and target data. The service principal runs above Viewer, so RLS does not apply (§5) |
 | How are measures with built-in logic (time intelligence, currency) compared? | **At the base measure** (user decision). Exceptions are decided per measure in the pilot (§5) |
 | Is a semantic model source data? | **No** (user decision). It is the consumption layer: usually a target, a reference source only in BI-to-BI migrations, compared at measure level, and always alongside row checks, never instead of them (§2) |
@@ -392,7 +392,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | Raw values copied into Lakebridge metadata | Restrict `sandbox.recon_lakebridge` to the runner (M7) |
 | Sampled results mistaken for complete ones | Verdict "Passed with limits: detail is a sample"; each group labelled "All stored" or "Sample"; per-column counts shown as "at least N"; the exact total mismatch count is the headline |
 | A false "Passed" (a difference the engine cannot see) | Every known blind spot is stated in the verdict (trailing spaces on Lakebridge); duplicate keys stop the key comparison; measure checks compare the same moment on both sides |
-| Load on the source from live comparisons | Push-down of hashes and aggregates, aggregates first, JDBC partitioning, off-peak schedules; then an existing Bronze copy or fingerprints; a full snapshot only as a governed last resort |
+| Load on the source from live comparisons | Push-down of hashes and aggregates, aggregates first, reads split by key range or partition, off-peak schedules; then an existing Bronze copy or fingerprints; a full snapshot only as a governed last resort |
 | Full snapshots become a habit, so data is copied after all | Escalation order enforced in the wizard (steps 2–3 offered first), admin approval, auto-delete, and the step used recorded on every run |
 | SQL Server behaviour (collation, trailing spaces, datetime precision) not fully tested | S2 ✅ on the Fabric stand-in; S6 before the final go/no-go, then a check on a real SQL Server |
 | Overlap with what Lakebridge already ships | Differentiate on operations, exceptions and reporting |

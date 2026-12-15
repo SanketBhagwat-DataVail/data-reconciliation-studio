@@ -307,7 +307,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB? **Interim ✅ (user decision, 2026-12-15):** a Fabric SQL database on the trial capacity; a free SQL Server was the fallback if the connection had failed. A lasting instance is still open (PLAN.md §8, question 1).
 3. **Lakebase availability:** ✅ project `recon-studio` created (production branch, 0.5–1 CU, scales to zero after 5 minutes).
 4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
-5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal) and compare base measures; exceptions are decided per measure in the pilot.
+5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal; models with RLS defined are not supported until XMLA is proven, PLAN.md §8 #16) and compare base measures; exceptions are decided per measure in the pilot.
 6. **Connections screen before the SQL Server spike:** ✅ (user decision, 2026-12-15). New sources of a supported type are set up in the app, with no code (§3a).
 
 ## 6. Progress log
