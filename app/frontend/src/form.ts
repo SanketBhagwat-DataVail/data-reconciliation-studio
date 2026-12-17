@@ -7,6 +7,9 @@ export interface TableSel {
   catalog: string;
   schema: string;
   table: string;
+  /** Set when the table is read through a connection (its foreign catalog). */
+  connection?: string;
+  system?: string;
 }
 
 export interface ColRow extends MappingRow {
@@ -102,7 +105,12 @@ const num = (v: string, fallback = 0) => {
   return v.trim() === "" || !isFinite(n) ? fallback : n;
 };
 
-const ref = (t: TableSel) => ({ catalog: t.catalog, schema: t.schema, table: t.table });
+const ref = (t: TableSel) => ({
+  ...(t.connection && { system: t.system, connection: t.connection }),
+  catalog: t.catalog,
+  schema: t.schema,
+  table: t.table,
+});
 
 export function toConfig(f: Form): Record<string, unknown> {
   const compared = f.rows.filter((r) => r.source);
@@ -163,7 +171,12 @@ export function toConfig(f: Form): Record<string, unknown> {
 /** Load a saved config into the form, using a fresh suggestion for column details. */
 export function fromConfig(c: any, s: Suggestion): Form {
   const f = emptyForm();
-  const sel = (t: any): TableSel => ({ catalog: t.catalog, schema: t.schema, table: t.table });
+  const sel = (t: any): TableSel => ({
+    catalog: t.catalog,
+    schema: t.schema,
+    table: t.table,
+    ...(t.connection && { connection: t.connection, system: t.system }),
+  });
   const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const has = (list: string[] | undefined, col: string) => (list ?? []).some((x) => eq(x, col));
   const srcType = new Map(s.source_columns.map((x) => [x.name.toLowerCase(), x.type]));

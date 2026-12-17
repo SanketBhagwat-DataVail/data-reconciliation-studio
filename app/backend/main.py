@@ -459,6 +459,93 @@ def test_connection(name: str, ctx: User) -> dict:
     return result.to_dict()
 
 
+# ---------- who can use a connection (C4) ----------
+
+
+def _connection_access(ctx: UserCtx, name: str) -> tuple[dict, object, bool]:
+    from . import connection_types as ct
+
+    _connection_admin(ctx)
+    info = _connection_info(ctx, name)
+    ctype = ct.type_of(info)
+    if ctype is None:
+        raise HTTPException(
+            400, "This connection isn't managed by the app; manage its access in Catalog Explorer."
+        )
+    has_catalog = False
+    if ctype.foreign_catalog:
+        from databricks.sdk.errors import NotFound
+
+        try:
+            ctx.wh.client.catalogs.get(name)
+            has_catalog = True
+        except NotFound:
+            pass
+    return info, ctype, has_catalog
+
+
+@app.get("/api/connections/{name}/access")
+def get_connection_access(name: str, ctx: User) -> dict:
+    from .connection_access import access_rows, grants_from_show, show_statements
+
+    info, ctype, has_catalog = _connection_access(ctx, name)
+    show_conn, show_cat = show_statements(name, has_catalog)
+    try:
+        conn = grants_from_show(ctx.wh.query(show_conn), "CONNECTION")
+        cat = grants_from_show(ctx.wh.query(show_cat), "CATALOG") if show_cat else None
+    except SqlError as e:
+        raise _plain(e, "read the access of", [], info.get("owner")) from e
+    return {
+        "owner": info.get("owner"),
+        "catalog": name if has_catalog else None,
+        "items": access_rows(conn, cat, info.get("owner")),
+    }
+
+
+class AccessIn(BaseModel):
+    principal: str
+    grant: bool = True  # false: revoke
+
+
+@app.post("/api/connections/{name}/access")
+def change_connection_access(name: str, body: AccessIn, ctx: User) -> dict:
+    """Grant or revoke "can compare" (connection_access) as the signed-in admin."""
+    from .connection_access import change_statements, check_principal
+
+    info, ctype, has_catalog = _connection_access(ctx, name)
+    try:
+        principal = check_principal(body.principal)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    statements = change_statements(name, principal, body.grant, has_catalog)
+    action = "connection.grant" if body.grant else "connection.revoke"
+    details = {"principal": principal, "catalog": name if has_catalog else None}
+    done = 0
+    try:
+        for sql in statements:
+            ctx.wh.query(sql)
+            done += 1
+    except SqlError as e:
+        if done and body.grant:
+            # All or nothing: take the connection grant back.
+            try:
+                ctx.wh.query(change_statements(name, principal, False, False)[0])
+            except SqlError:
+                log.warning("could not undo USE CONNECTION for %s on %s", principal, name)
+        err = _plain(e, "change the access of", [], info.get("owner"))
+        low = str(e).lower()
+        if "principal" in low and ("not" in low or "exist" in low):
+            err = HTTPException(
+                400, f"There's no user, group or service principal named {principal}."
+            )
+        ctx.s.store.record(
+            ctx.user, f"{action}.refused", "connection", name, {**details, "reason": err.detail}
+        )
+        raise err from e
+    ctx.s.store.record(ctx.user, action, "connection", name, details)
+    return get_connection_access(name, ctx)
+
+
 @app.get("/api/connection-types")
 def connection_types(ctx: User) -> list[dict]:
     """The connection types the Connections screen can create (C1 registry): form fields,
@@ -711,14 +798,45 @@ def export_differences(
 # ---------- configuration wizard (M4) ----------
 
 
+def _user_catalogs(ctx: UserCtx) -> list[dict]:
+    """Catalogs the user holds a privilege on, with their kind (foreign or not), read
+    from the REST answer as is: the SDK drops `securable_kind`."""
+    out: list[dict] = []
+    query: dict = {"include_browse": "false"}
+    while True:
+        resp = ctx.wh.client.api_client.do("GET", "/api/2.1/unity-catalog/catalogs", query=query)
+        out += resp.get("catalogs") or []
+        if not resp.get("next_page_token"):
+            return out
+        query["page_token"] = resp["next_page_token"]
+
+
 @app.get("/api/uc/catalogs")
 def uc_catalogs(ctx: User) -> dict:
-    return {"items": sqlc.list_catalogs(ctx.wh)}
+    """Catalogs of Databricks tables. Foreign catalogs are picked through their
+    connection (`/api/wizard/sources`), so a config says where a table lives."""
+    from .connection_access import databricks_catalogs
+
+    return {"items": databricks_catalogs(_user_catalogs(ctx))}
+
+
+@app.get("/api/wizard/sources")
+def wizard_sources(ctx: User) -> dict:
+    """Connections the user can pick source tables from (C4)."""
+    from .connection_access import wizard_sources as sources
+
+    return {"items": sources(_user_catalogs(ctx), ctx.s.store.connection_meta())}
 
 
 @app.get("/api/uc/schemas")
 def uc_schemas(catalog: str, ctx: User) -> dict:
-    return {"items": _bad_ident(lambda: sqlc.list_schemas(ctx.wh, catalog))}
+    from .connection_test import SYSTEM_SCHEMAS
+
+    items = _bad_ident(lambda: sqlc.list_schemas(ctx.wh, catalog))
+    foreign = {c["name"] for c in _user_catalogs(ctx) if c.get("catalog_type") == "FOREIGN_CATALOG"}
+    if catalog in foreign:  # SQL Server's own schemas (sys, db_owner, ...) hold no data
+        items = [s for s in items if s.lower() not in SYSTEM_SCHEMAS]
+    return {"items": items}
 
 
 @app.get("/api/uc/tables")
@@ -798,17 +916,20 @@ def validate_config(
                 Issue("error", "The name of an existing reconciliation can't change.", "name")
             )
 
+        from .connection_access import source_catalog_issue
+
         types: dict[str, dict[str, str]] = {}
+        catalogs = {c["name"].lower(): c for c in _user_catalogs(ctx)}
         for side, ref in (("source", config.source), ("target", config.target)):
-            if ref.system.value != "databricks":
+            if ref.system.value not in ("databricks", "sqlserver"):
                 issues.append(
-                    Issue(
-                        "error",
-                        f"{ref.system.value} sources can't be set up in the"
-                        " app yet; only Databricks tables.",
-                        side,
-                    )
+                    Issue("error", f"{ref.system.value} sources can't be set up in the app.", side)
                 )
+                continue
+            # The connection is part of the grant check: its table must be read through
+            # the connection's own foreign catalog, which the user must be able to use.
+            if why := source_catalog_issue(ref.system.value, ref.catalog, ref.connection, catalogs):
+                issues.append(Issue("error", why, side))
                 continue
             try:
                 types[side] = sqlc.describe(ctx.wh, ref.full_name)
@@ -895,6 +1016,12 @@ def checked_version(
     cv = ctx.s.store.config_of(definition_id, version)
     if cv is None:
         raise HTTPException(404, f"version {version} not found")
+    source = json.loads(cv["config_text"]).get("source") or {}
+    if source.get("system", "databricks") != "databricks":
+        # The runner reads Databricks tables only until SQL Server runs end to end (C5).
+        raise HTTPException(
+            422, "Comparisons from SQL Server can be set up, but not run from the app yet."
+        )
     report, _ = validate_config(ctx, json.loads(cv["config_text"]), False, definition_id)
     if not report["valid"]:
         # Recorded: a refused run can mean someone tried to use the runner's access.

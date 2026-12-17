@@ -130,6 +130,7 @@ export function WizardPage({ definitionId }: { definitionId?: string }) {
             <TablePicker
               label="Source table"
               help="The table you migrated from."
+              connections
               value={form.source}
               onChange={(t) => update({ source: t })}
             />
@@ -186,10 +187,17 @@ function TablePicker(props: {
   help: string;
   value: TableSel;
   onChange: (t: TableSel) => void;
+  /** Also offer the connections the user can use (source side). */
+  connections?: boolean;
 }) {
   const { value: v, onChange } = props;
   const empty = Promise.resolve({ items: [] as string[] });
   const [cats] = useLoad(api.catalogs, []);
+  const [sources] = useLoad(
+    () => (props.connections ? api.wizardSources() : Promise.resolve({ items: [] })),
+    [props.connections],
+  );
+  const conns = sources.state === "ready" ? sources.data.items : [];
   const [schemas] = useLoad(() => (v.catalog ? api.schemas(v.catalog) : empty), [v.catalog]);
   const [tables] = useLoad(
     () => (v.catalog && v.schema ? api.tables(v.catalog, v.schema) : empty),
@@ -203,13 +211,38 @@ function TablePicker(props: {
     <fieldset className="picker">
       <legend>{props.label}</legend>
       <p className="hint">{props.help} Only tables you can read are listed.</p>
-      <Select
-        label="Catalog"
-        value={v.catalog}
-        options={opts(cats)}
-        status={status(cats)}
-        onChange={(catalog) => onChange({ catalog, schema: "", table: "" })}
-      />
+      {conns.length > 0 && (
+        <label className="field">
+          <span>From</span>
+          <select
+            value={v.connection ?? ""}
+            onChange={(e) => {
+              const c = conns.find((x) => x.connection === e.target.value);
+              onChange(
+                c
+                  ? { catalog: c.catalog, schema: "", table: "", connection: c.connection, system: c.type }
+                  : { catalog: "", schema: "", table: "" },
+              );
+            }}
+          >
+            <option value="">Databricks</option>
+            {conns.map((c) => (
+              <option key={c.connection} value={c.connection}>
+                {c.connection} ({c.label})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!v.connection && (
+        <Select
+          label="Catalog"
+          value={v.catalog}
+          options={opts(cats)}
+          status={status(cats)}
+          onChange={(catalog) => onChange({ catalog, schema: "", table: "" })}
+        />
+      )}
       <Select
         label="Schema"
         value={v.schema}

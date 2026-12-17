@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   api,
   ApiError,
+  type ConnectionAccess,
   type ConnectionField,
   type ConnectionTestResult,
   type ConnectionTypeSchema,
@@ -304,7 +305,104 @@ function ConnectionForm({
         </div>
         <TestOutcome testing={testing} test={test} last={view?.last_test ?? null} />
       </section>
+      {existing?.managed && <AccessPanel name={existing.name} />}
     </>
+  );
+}
+
+function AccessPanel({ name }: { name: string }) {
+  const [load, retry] = useLoad(() => api.connectionAccess(name), [name]);
+  const [access, setAccess] = useState<ConnectionAccess | null>(null);
+  const [principal, setPrincipal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const data = access ?? (load.state === "ready" ? load.data : null);
+
+  const change = async (who: string, grant: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setAccess(await api.changeConnectionAccess(name, who, grant));
+      if (grant) setPrincipal("");
+    } catch (e) {
+      setError((e as ApiError).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="panel">
+      <h2>Who can compare with it</h2>
+      <p className="hint">
+        Gives USE CONNECTION
+        {data?.catalog ? ", and USE CATALOG, USE SCHEMA and SELECT on its catalog" : ""}. They can
+        then pick its tables in the wizard. Grants are made as you, in Unity Catalog.
+      </p>
+      {load.state === "loading" && <Loading />}
+      {load.state === "error" && (
+        <ErrorState message={load.message} status={load.status} retry={retry} />
+      )}
+      {data && data.items.length === 0 && <p className="small">Nobody has been given access yet.</p>}
+      {data && data.items.length > 0 && (
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>User, group or service principal</th>
+              <th>Access</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.items.map((r) => (
+              <tr key={r.principal}>
+                <td>{r.principal}</td>
+                <td>
+                  {r.complete ? (
+                    <span className="badge ok">Can compare</span>
+                  ) : (
+                    <>
+                      <span className="badge warn">Partial</span>{" "}
+                      <span className="small">missing {r.missing.join(", ")}</span>
+                    </>
+                  )}
+                </td>
+                <td>
+                  {!r.complete && (
+                    <button className="btn" disabled={busy} onClick={() => change(r.principal, true)}>
+                      Complete
+                    </button>
+                  )}{" "}
+                  <button className="btn" disabled={busy} onClick={() => change(r.principal, false)}>
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <div className="actions">
+        <input
+          value={principal}
+          onChange={(e) => setPrincipal(e.target.value)}
+          placeholder="user@example.com or a group name"
+          aria-label="User, group or service principal"
+        />
+        <button
+          className="btn primary"
+          disabled={busy || !principal.trim()}
+          onClick={() => change(principal.trim(), true)}
+        >
+          {busy ? "Saving…" : "Give access"}
+        </button>
+      </div>
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

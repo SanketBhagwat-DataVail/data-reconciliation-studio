@@ -57,6 +57,12 @@ def plain_error(exc: Exception, action: str, secrets: list[str], owner: str | No
             return Plain(400, msg)
     if "oauth_exchange_failed" in low or "oauth token exchange failed" in low:
         return Plain(400, "Signing in with these details failed: " + _first_line(raw))
+    if "required scopes" in low:
+        return Plain(
+            403,
+            "The app isn't allowed to do this for you: it lacks an API scope. Ask whoever"
+            " deploys the app to add it (resources/app.yml): " + _first_line(raw),
+        )
     if "create connection" in low and ("does not have" in low or "permission" in low):
         return Plain(
             403,

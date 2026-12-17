@@ -265,6 +265,29 @@ export interface ConnectionView {
   catalog?: string | null;
 }
 
+export interface ConnectionAccessRow {
+  principal: string;
+  privileges: { connection: string[]; catalog?: string[] };
+  /** Holds every "can compare" privilege. */
+  complete: boolean;
+  missing: string[];
+  owner: boolean;
+}
+
+export interface ConnectionAccess {
+  owner: string | null;
+  catalog: string | null;
+  items: ConnectionAccessRow[];
+}
+
+/** A connection the user can pick source tables from (its foreign catalog). */
+export interface WizardSource {
+  connection: string;
+  catalog: string;
+  type: string;
+  label: string;
+}
+
 export interface ConnectionTestResult {
   ok: boolean;
   message: string;
@@ -330,6 +353,14 @@ export const api = {
       `/api/connections/${encodeURIComponent(name)}/archive${restore ? "?restore=true" : ""}`,
       {},
     ),
+  connectionAccess: (name: string) =>
+    get<ConnectionAccess>(`/api/connections/${encodeURIComponent(name)}/access`),
+  changeConnectionAccess: (name: string, principal: string, grant: boolean) =>
+    post<ConnectionAccess>(`/api/connections/${encodeURIComponent(name)}/access`, {
+      principal,
+      grant,
+    }),
+  wizardSources: () => get<{ items: WizardSource[] }>("/api/wizard/sources"),
   testConnection: (name: string) =>
     post<ConnectionTestResult>(`/api/connections/${encodeURIComponent(name)}/test`, {}),
   definitions: () =>
