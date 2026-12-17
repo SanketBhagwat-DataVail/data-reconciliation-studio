@@ -1,0 +1,54 @@
+{
+  "name": "pb3_model_vs_model",
+  "description": "PB3: recon_orders_demo against itself (expect 0 differences)",
+  "source": {
+    "kind": "powerbi_model",
+    "connection": "recon_pbi",
+    "workspace_id": "e7e5a1da-8c2a-4301-96f4-94342b269294",
+    "dataset_id": "a53b02cc-42f3-4259-bad0-af20b8bc30ea"
+  },
+  "target": {
+    "kind": "powerbi_model",
+    "connection": "recon_pbi",
+    "workspace_id": "e7e5a1da-8c2a-4301-96f4-94342b269294",
+    "dataset_id": "a53b02cc-42f3-4259-bad0-af20b8bc30ea"
+  },
+  "measure_check": {
+    "dimensions": [
+      {
+        "alias": "month",
+        "source": {
+          "table": "Orders",
+          "column": "Month"
+        },
+        "target": {
+          "table": "Orders",
+          "column": "Month"
+        }
+      },
+      {
+        "alias": "region",
+        "source": {
+          "table": "Orders",
+          "column": "Region"
+        },
+        "target": {
+          "table": "Orders",
+          "column": "Region"
+        }
+      }
+    ],
+    "measures": [
+      {
+        "alias": "sales",
+        "source": "Sales Amount",
+        "target": "Sales Amount"
+      },
+      {
+        "alias": "orders",
+        "source": "Order Count",
+        "target": "Order Count"
+      }
+    ]
+  }
+}

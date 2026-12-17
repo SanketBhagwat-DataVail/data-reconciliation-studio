@@ -1,0 +1,24 @@
+{
+  "name": "pb3_history_too_short",
+  "description": "PB3: a table created after the model's last refresh: Couldn't compare",
+  "source": {
+    "catalog": "sandbox",
+    "schema": "recon_s6",
+    "table": "spike_orders_target"
+  },
+  "target": {
+    "kind": "powerbi_model",
+    "connection": "recon_pbi",
+    "workspace_id": "e7e5a1da-8c2a-4301-96f4-94342b269294",
+    "dataset_id": "a53b02cc-42f3-4259-bad0-af20b8bc30ea"
+  },
+  "measure_check": {
+    "measures": [
+      {
+        "alias": "sales",
+        "source": "sum(amount)",
+        "target": "Sales Amount"
+      }
+    ]
+  }
+}

@@ -306,6 +306,24 @@ Source: the Fabric SQL stand-in, `recon_fabric_sqltest.dbo.spike_orders` (4 rows
 - **DataComPy through the foreign catalog was right in both modes.** Limits: `datetime2(7)` arrives cut to microseconds (`.9999999` → `.999999`, truncated, not rounded), so a 7th-digit difference is invisible; filters push down and follow the source collation (S2).
 - **Decision (PLAN §8 #15, 2026-12-17): SQL Server sources always use DataComPy**; join keys are required; a pinned `lakebridge` engine is refused. Case and trailing-space options stay **off** by default, so a value whose case changed in migration is reported.
 
+## PB3 — measure checks in the runner ✅ (2026-12-17)
+
+`recon-runner` runs a measure check (config v2, `configs/pb3_*.json`): each side is read in place (Power BI through the connector, Databricks as one `GROUP BY ALL` query), both grids are collected and compared in memory (`recon_engine/measure_compare.py`, `measure_runner.py`); only differences and evidence are stored (`recon_run_summary.evidence`, JSON).
+
+| Run | Result |
+|---|---|
+| `orders_target` vs `recon_orders_demo`, Sales and Orders by Month × Region | **Passed**, 165 = 165 cells, 0 differences |
+| The model against itself | **Passed**, 0 differences |
+| Seeded: orders with `order_id % 50 = 0` left out of the Databricks side | **Failed**, 165 cells differ on both measures; SQL ground truth: 165 / 165; values match exactly (e.g. 2024-01 CENTRAL: 58,641 vs 59,862 orders) |
+| `Sales YTD` vs `sum(amount)` by month | **Failed** as expected: the model returns YTD for 9 of 33 months (TOTALYTD needs the Date table in the filter), so time-intelligence measures are compared through their base measure |
+| A table created after the model's last refresh | **Couldn't compare**: "the model was refreshed at 2026-12-14T16:51:25Z, before the oldest version … still has (2026-12-17 …)" |
+
+- **Pinning needs one more rule.** The model's refresh read `orders_target` version 3 (2026-12-09). Predictive optimization later ran VACUUM (versions 4–5, 2026-12-16), and Delta refuses time travel past its file retention: `DELTA_UNSUPPORTED_TIME_TRAVEL_BEYOND_DELETED_FILE_RETENTION_DURATION` (168 hours). Without a fix, every model refreshed more than a week ago could not be compared. The runner now reads **the newest version with the same rows**: later commits that only tidy files (OPTIMIZE, VACUUM, property and constraint changes) are skipped over, and the evidence records the version at the refresh (3), the version read (5) and the commits skipped. A data-changing commit after the refresh keeps the pin; if that version is past retention, the check is "Couldn't compare".
+- **The comparison is in memory, not DataComPy.** Grids are aggregates (165 rows here; capped at 2M, then "use a coarser grain"). The rules that matter are not DataComPy features: keys match across types (Power BI sends a month as a midnight timestamp, Databricks as a date), a row the model dropped counts as zeros (`blank_equals_zero`), and a "(Blank)" member only the model has is "unmatched in model". Engine recorded as `measure_grid`.
+- A table-side dimension can be a row expression, e.g. `trunc(order_date, 'MM')` (validated like transforms).
+- Evidence per run: the job identity, the model's service principal (client ID from the connection), the DAX and SQL, the model refresh, the Delta versions, row counts and times.
+- Found while testing: four runs starting together raced to add the new `evidence` column (`DELTA_METADATA_CHANGED`); adding columns now retries.
+
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).
 

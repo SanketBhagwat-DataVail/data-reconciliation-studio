@@ -401,7 +401,9 @@ class ReconConfig(_Strict):
                         raise ValueError(
                             f"dimension {d.alias}: a {side_name} table column takes no table"
                         )
-                    _check_identifier(pick.column)
+                    # A table side's dimension is a column or a row expression, e.g.
+                    # trunc(order_date, 'MM') for a month grain (PB3).
+                    check_expression(pick.column)
             for m in mc.measures:
                 value: str = getattr(m, side_name)
                 if is_model:
