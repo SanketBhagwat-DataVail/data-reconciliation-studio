@@ -277,7 +277,7 @@ Spec (as built):
 
 **Docs check, 2026-12-14 (details in `spike/FINDINGS.md`):**
 - **`executeQueries` does not accept a service principal on models with RLS or SSO,** even though RLS would not filter it. PB0 must test the alternatives on an RLS model: XMLA as the service principal, or a dedicated Contributor user account.
-- INFO functions and DMVs are not available through `executeQueries`, so model metadata needs XMLA or the Fabric item-definition API.
+- The docs say INFO functions and DMVs are not available through `executeQueries`. **Tested otherwise (PB0/PB4):** `INFO.VIEW.*` functions work as the service principal, but a measure's `Expression` comes back null, so time intelligence is recognised by measure name only. The Fabric item-definition API (`getDefinition`) also returns the model, and XMLA is not needed for metadata.
 - The documented limits are 100k rows / 1M values / 15 MB per query and 120 requests a minute. These are now built into the connector code.
 
 ### Feasibility check before implementation (2026-12-14)
