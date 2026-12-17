@@ -1,6 +1,6 @@
 # Data Reconciliation Studio — Final Plan
 
-*A Databricks Apps accelerator for migration and ongoing data validation. Updated 2026-12-15 with Phase 0 spike results ([spike/FINDINGS.md](spike/FINDINGS.md)) and MVP progress ([EXECUTION_PLAN.md](EXECUTION_PLAN.md)).*
+*A Databricks Apps accelerator for migration and ongoing data validation. Updated 2026-12-17 with Phase 0 spike results ([spike/FINDINGS.md](spike/FINDINGS.md)) and MVP progress ([EXECUTION_PLAN.md](EXECUTION_PLAN.md)).*
 
 ## At a glance
 
@@ -18,7 +18,7 @@
 **Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
 **Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike, type registry, admin screen, connection test, access and the first SQL Server comparison through the app (C0–C5, with spikes S3 source side and S6).
-**Next:** the rest of Phase 2a, Power BI measure checks (PB3–PB6). All of it should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
+**Next:** the rest of Phase 2a, Power BI measure checks (PB3 built and tested; PB4–PB6 next). All of it should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
 
 ## 1. Status
 
@@ -28,13 +28,13 @@
 | Connections screen (Phase 1b, C0–C5) | **Done (2026-12-17).** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI), C2 ✅ (the screen: add, edit/rotate, archive, as the signed-in admin), C3 ✅ (test connection, with the failing layer named), C4 ✅ (who can compare, granted from the app; the wizard picks SQL Server tables through their connection), C5 ✅ (a SQL Server comparison set up and run entirely through the app; SQL Server sources always use DataComPy) |
 | Phase 0 spike, SQL Server source (S2, S3 source side, S6) | **S2 ✅ (2026-12-15)** against a stand-in: a **Fabric SQL database** (`recon_test` in `recon-pb0`, Azure SQL engine, collation `SQL_Latin1_General_CP1_CI_AS`) read from serverless through a UC SQL Server connection signed in as the service principal `recon-studio-pbi`. **S3 source side and S6 ✅ (2026-12-17)**: Lakebridge reads SQL Server through the connection but gives false failures (every `datetime2` differs; NULL rows lost under `lower(trim())`), DataComPy is right, so SQL Server sources always use DataComPy (§8 #15). The stand-in lives on the Fabric trial (ends about 2027-02-12) |
 | Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
-| MVP M1–M7 | ✅ Built and verified in dev, **merged to `main`** with the four verdicts (pull requests up to #4). PB0–PB2 and C0–C1 are on `pb0-powerbi-spike`, not yet merged. `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
-| Power BI connector (Phase 2a, PB0–PB6) | **PB0–PB2 ✅** (spike, config contract v2, connector over a UC HTTP connection; grid query equals Spark SQL with 0 differences). **PB3–PB6 after Phase 1b** (user decision). Models **without RLS** only for now; RLS needs XMLA from serverless, unproven and set aside (§8 #16) |
+| MVP M1–M7 | ✅ Built and verified in dev, **merged to `main`** with the four verdicts, PB0–PB2 and C0–C1 (pull requests up to #5). C2–C5 are on `c2-connections-screen`, not yet merged. `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
+| Power BI connector (Phase 2a, PB0–PB6) | **PB0–PB2 ✅** (spike, config contract v2, connector over a UC HTTP connection; grid query equals Spark SQL with 0 differences). **PB3 ✅ (2026-12-17, `222aa84`)**: Gold vs model Passed with 0 differences on 165 cells; seeded differences all found; `Sales YTD` vs base failed as expected; a table newer than the model refresh gave "Couldn't compare". Next PB4, the wizard. Models **without RLS** only for now; RLS needs XMLA from serverless, unproven and set aside (§8 #16) |
 | Azure subscription | **`MySQL-Team`** (0d278517-3a04-476c-b264-a46e353f903d), DatavailDEV directory, Active, "Azure Plan". The user is **Contributor**; no budgets; `Microsoft.Sql` and `Microsoft.Fabric` registered (2026-12-15). Same directory as everything built so far. Nothing created on it. **Before creating anything:** the owner's OK to spend (owner unknown; it looks like the MySQL team's shared subscription) and a budget with an alert. **Proposed (not decided):** an F2 capacity (pausable) for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance (§8 #1). Until then the Fabric trial (about 2027-02-12) is the deadline |
 
 ## 2. Positioning (unchanged, now confirmed by the spike)
 
-We do **not** build a comparison engine. Lakebridge Reconcile and DataComPy are both correct and fast enough. Our product is the **reconciliation operations layer** around them: no-code configuration, validation, versioning, runs and schedules, investigation, exceptions, and client-ready reports.
+We do **not** build a comparison engine. Lakebridge Reconcile and DataComPy are both correct and fast enough. Our product is the **reconciliation operations layer** around them: no-code configuration, validation, versioning, runs and schedules, investigation, exceptions, and client-ready reports. The one comparison we write ourselves is the small keyed join for **measure grids** (§4), because its rules are BI-specific; row-level data always goes through the engines.
 
 Target users: migration QA teams, business analysts and client stakeholders who will not use notebooks, the CLI or JSON files.
 
@@ -112,7 +112,7 @@ Tested on 10M rows on serverless, with every seeded difference listed in a manif
 | Thresholds | Rows within the threshold pass; rows that breach it move to `threshold_mismatch` | Per-column `abs_tol` / `rel_tol` |
 | Support / licence | Databricks Labs: **no SLA**, custom Databricks License (liability capped at $1,000), a release about every 24 days, config and output changes within the last year | Open source library (Apache-2.0, to be confirmed) |
 
-**Conclusion:** both engines stay in the product, and **the user never chooses between them**. **After S6 (2026-12-17), DataComPy is the engine for SQL Server sources and for anything a connector reads**; Lakebridge stays for Databricks → Databricks and, only after a per-system test like S6, for very large external tables where pushing the hashing down matters (whether to keep it at all: §8 #17). DataComPy is the engine for fidelity (case and spaces), for complete exception files and for anything a connector reads. It is also the exit path if Lakebridge changes or stalls.
+**Conclusion:** both engines stay in the product, and **the user never chooses between them**. **After S6 (2026-12-17), DataComPy is the engine for SQL Server sources and for rows a connector reads**, and measure grids are compared in memory (§4); Lakebridge stays for Databricks → Databricks and, only after a per-system test like S6, for very large external tables where pushing the hashing down matters (whether to keep it at all: §8 #17). DataComPy is also the engine for fidelity (case and spaces) and complete exception files. It is also the exit path if Lakebridge changes or stalls.
 
 **Lakebridge's limits are never hidden from the user.** Any check that ran on Lakebridge ends at best as "Passed with limits: trailing spaces not compared". If the list of differences is sampled, the verdict says "detail is a sample", and counts per column show as "at least N"; the total mismatch count is exact and is the headline number.
 
@@ -142,8 +142,8 @@ Applied automatically from the user's answers in the wizard; the engine is never
 | Databricks → Databricks | Either (DataComPy for full detail) |
 | Aggregates, schema diff, duplicate gate | Runner (engine-independent) |
 | Large tables | Aggregates by partition first, then row-level checks only on the failing partitions |
-| Either side read by a connector (file, app, semantic model) | DataComPy (it compares in-memory DataFrames; Lakebridge needs tables) |
-| Measure check (semantic model on either side) | DataComPy on the two in-memory measure grids, with the dimensions as the key |
+| Either side read by a row connector (file, app) | DataComPy (it compares in-memory DataFrames; Lakebridge needs tables) |
+| Measure check (semantic model on either side) | **In-memory grid compare** (`measure_grid`, user decision 2026-12-17): a keyed join on the dimensions with a tolerance per measure. DataComPy cannot match keys across types (Power BI month = midnight timestamp, Databricks = date), read a blank as zero, or report the model-only "(Blank)" member. Grids are capped at 2M rows, then "use a coarser grain" |
 
 ## 5. Architecture (as built)
 
@@ -218,7 +218,7 @@ Data that exists only inside a BI app (for example a `.qvw` with no QVD output) 
 |---|---|
 | 1. Pick the system type | From the connector types we support (SQL Server first, then Power BI, then the rest) |
 | 2. Fill in a form | Each connector type declares its fields (host, port, database, login method, secret fields); the form is generated from that declaration |
-| 3. Store the credentials | **Databases:** a Unity Catalog connection (Lakehouse Federation), which Lakebridge needs anyway; UC holds the password. **APIs** (Power BI, SharePoint, Salesforce): a UC HTTP connection. **The connection itself holds the secret** (user decision after C0, 2026-12-15): the app sends it to the UC REST API as the signed-in admin, never in SQL text; UC stores it, redacts it and checks it at creation. No secret scope, and the app's service principal never holds a connection secret. Secrets are write-only in the app; nothing is kept in code or Lakebase |
+| 3. Store the credentials | **Databases:** a Unity Catalog connection with a foreign catalog (Lakehouse Federation), which both engines read through; UC holds the password. **APIs** (Power BI, SharePoint, Salesforce): a UC HTTP connection. **The connection itself holds the secret** (user decision after C0, 2026-12-15): the app sends it to the UC REST API as the signed-in admin, never in SQL text; UC stores it, redacts it and checks it at creation. No secret scope, and the app's service principal never holds a connection secret. Secrets are write-only in the app; nothing is kept in code or Lakebase |
 | 4. Test connection | A small probe per type (list schemas and read one row, never a full count; a token plus an API ping), reported in plain words: connected, wrong credentials, host not found, network blocked, no permission |
 | 5. Grant access | One level, **"can compare"** (user decision, 2026-12-16), given to users or groups from the app: `USE CONNECTION`, plus `USE CATALOG`, `USE SCHEMA` and `SELECT` on the connection's foreign catalog, so its tables browse like any UC table. In prod the runner's service principal also needs "can compare" on each connection |
 
@@ -244,10 +244,12 @@ A **measure check** is a new check type in the wizard:
 - set the grain (for example Month × Region);
 - set a tolerance.
 
-The runner queries both sides at that grain at run time (DAX on the model, SQL on Databricks) into in-memory DataFrames; nothing is staged. DataComPy then compares them with the dimension columns as the key. This reuses the engine unchanged.
+The runner queries both sides at that grain at run time (DAX on the model, SQL on Databricks) into memory; nothing is staged. The two grids are compared in memory with the dimensions as the key and a tolerance per measure (§4; not DataComPy, user decision 2026-12-17). A Databricks-side dimension may be a row expression such as `trunc(order_date, 'MM')`, validated like a transform.
 
 **Correctness rules for measure checks:**
-- **Same moment on both sides.** An Import-mode model shows the data as of its **last refresh**. The Databricks side is therefore read at the **Delta version that was current at that refresh time** (time travel), not at "now". Both the refresh time and the Delta version are recorded. Without this rule, every load since the last refresh shows up as a false difference. For DirectQuery models, both sides are read at run time.
+- **Same moment on both sides.** An Import-mode model shows the data as of its **last refresh**. The Databricks side is therefore read **with the rows it had at that refresh time** (time travel), not at "now". Without this rule, every load since the last refresh shows up as a false difference. For DirectQuery models, both sides are read at run time.
+  - **Pinning (user decision, 2026-12-17):** find the last commit at or before the refresh end (`DESCRIBE HISTORY`), then read the **newest version with the same rows**: later commits that only tidy files (OPTIMIZE, VACUUM, property or constraint changes) are skipped. This matters because Delta refuses time travel past its file retention (7 days) and predictive optimization VACUUMs on its own. If data changed after the refresh, the read stays at the refresh version, and the check ends "Couldn't compare" if that version is past retention.
+  - Evidence records the refresh time, the version at the refresh, the version read and the commits skipped.
 - **Blank members are findings, not noise.** Facts that don't join to a dimension appear in the model as a "(Blank)" member. It is compared explicitly and labelled "unmatched in model", because it usually means a broken relationship or a missing dimension row.
 
 **Rule: compare unfiltered data (decided).** A measure check compares the source and target data as they are. It does not test filters or row-level security in the semantic model.
@@ -297,14 +299,14 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | M5 Run now, live status, cancel, schedules, failure email | ✅ (receipt of the email not yet verified) |
 | M6 Investigation (hotspots, key search, sampled vs complete labels), CSV export up to 100k rows | ✅ |
 | M7 Hardening: lock down the Lakebridge schema, column masks, results grants, UI error states, `prod` target, runbook | ✅ (dev; `prod` validated, not deployed) |
-| SQL Server source end to end | S2 ✅ (connection made by CLI); end to end through the app in C5 |
+| SQL Server source end to end | ✅ through the app in C5 (2026-12-17), DataComPy |
 | Keyless row-hash checks (Lakebridge `row`) | Not started |
 | Archive a definition from the app | Not started |
 
 ### Phase 1b — Connections (decided 2026-12-15; ✅ done 2026-12-17)
 - Connector type registry: each type declares its form fields, how its credentials are stored, and its test probe. First types: SQL Server and Power BI.
-- Admin Connections screen: add, edit and rotate credentials, test, grant `USE CONNECTION`, create the foreign catalog for databases.
-- Wizard lists only the connections the user can use.
+- Admin Connections screen: add, edit and rotate credentials, test, grant "can compare", create the foreign catalog for databases.
+- Wizard lists only the connections the user can compare with.
 - ✅ C0 spike: connections, foreign catalogs, grants and tests all run as the signed-in admin; the connection holds the secret.
 - ✅ C1 connection type registry (SQL Server, Power BI).
 - ✅ C2 admin Connections screen: add, edit and rotate (Unity Catalog requires the secret again on every edit), archive and restore, as the signed-in admin.
@@ -314,7 +316,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 - **Done when** a SQL Server instance is connected, tested and compared entirely through the app (S2 is already proven by CLI; C5 repeats it through the app and runs S3/S6).
 - Slices C0–C5 in EXECUTION_PLAN §3a.
 
-### Phase 2a — Power BI measure checks (decided; PB0–PB2 ✅, PB3–PB6 after Phase 1b)
+### Phase 2a — Power BI measure checks (decided; PB0–PB3 ✅, PB4 next)
 - Intake-connector framework: one connector contract for the source and target sides, returning in-memory DataFrames and evidence (no staging); Lakebridge working-data clean-up.
 - **Measure checks** plus the first semantic-model connector: **Power BI / Fabric**, through a service principal (`executeQueries`). Models with RLS are out of scope until XMLA is proven (§8 #16); the wizard says so plainly.
 - ✅ The four verdicts (Passed / Failed / Couldn't compare / Passed with limits) and "what was compared", applied to the existing MVP checks (built 2026-12-14; measure checks get them when they arrive).
@@ -361,11 +363,14 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | How do we open the conversation? | Three discovery questions first, then a pitch tailored to the answers (Go-to-market) |
 | What happens when keys are duplicated? | The row-by-row check ends as "Couldn't compare" and lists the duplicates; other checks still run (§4) |
 | Can a Lakebridge check say "Passed"? | Only "Passed with limits", because it never compares trailing spaces (§3) |
-| Which moment does a measure check compare? | The model's last refresh. The Databricks side is read at the Delta version current at that time (§5) |
+| Which moment does a measure check compare? | The model's last refresh. The Databricks side is read with the rows it had then: the newest Delta version with the same rows, skipping commits that only tidy files (user decision, 2026-12-17; §5) |
+| How are measure grids compared? | **In memory, not with DataComPy** (user decision, 2026-12-17): a keyed join with per-measure tolerances that matches keys across types, reads blanks as zero and reports "(Blank)" as unmatched in model (§4) |
 | Grants model for the results schema? | **One account group** (user decision): `recon-studio-users` reads results; `recon-studio-investigators` also sees stored values (column mask). Applied by the `recon-setup` job (M7) |
 | How are credentials for a new source handled? | **In the app, no code** (user decision, 2026-12-15): an admin Connections screen stores them in UC connections (the connection holds the secret), tests them and grants access (§5, Phase 1b) |
 | How do users get access to a Power BI connection? | **Unity Catalog HTTP connection** (user decision, 2026-12-15): it holds the service principal's credentials, and a `USE CONNECTION` grant decides who may use it. Verified in PB0 |
 | Can the app set up connections as the signed-in admin, and where do their secrets live? | **Yes, all as the admin** (C0, 2026-12-15): connections, foreign catalogs, grants and tests through SQL and the UC REST API. **The connection holds the secret** (user decision): sent through the REST API, never in SQL text, so no secret scope and no service-principal access to secrets |
+| Who may compare with a connection? | **"Can compare"** (user decision, 2026-12-16): `USE CONNECTION` plus `USE CATALOG`, `USE SCHEMA` and `SELECT` on its foreign catalog, granted all or nothing from the app (§5) |
+| Which engine for SQL Server sources? | **Always DataComPy** (user decision after S6, 2026-12-17); ignore-case and ignore-spaces off by default (§4) |
 | What does a comparison cost? | About 1 DBU (under $0.55 at list price) per 10M-row comparison, with either engine; a run stopped at the duplicate-key gate about 0.34 DBU (S8) |
 
 ### Open
@@ -387,7 +392,8 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | 15 | ~~Default engine for SQL Server sources~~ **Answered 2026-12-17 (S6): always DataComPy** through the foreign catalog; ignore options off by default | Us, from spike S6 | SQL Server in the MVP |
 | 16 | Do models with RLS work through XMLA as the service principal from serverless? | Us, a separate spike before the first client model with RLS (set aside in PB0) | Power BI models with RLS |
 | 17 | Keep Lakebridge as a second engine? After S6 it is not used for SQL Server, and DataComPy also covers Databricks → Databricks. Options: keep both as today; or make DataComPy the only default and use Lakebridge only for very large external tables after a per-system test like S6 (simpler product, one engine to support) | Sanket | Engine routing for new source systems |
-
+| 18 | ~~Pin a measure check by the last data-changing commit?~~ **Answered 2026-12-17 (user): yes**, the newest version with the same rows (§5) | Sanket | — (closed) |
+| 19 | ~~Compare measure grids in memory instead of with DataComPy?~~ **Answered 2026-12-17 (user): yes**, engine `measure_grid` (§4) | Sanket | — (closed) |
 ## 9. Risks
 
 | Risk | Mitigation |
@@ -404,7 +410,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | BI APIs differ per tool and change over time | One connector contract; each connector is isolated and tested against a fixed sample model |
 | Measure differences caused by model logic, not data | Unfiltered queries as a service principal not subject to RLS; base measures by default, exceptions agreed per measure in the pilot; query and identity recorded with each run |
 | The service principal sees all the data in the model | Least-privilege workspace role, the secret held in the UC connection (`USE CONNECTION` grants), grids stay in memory; only masked mismatch records are stored |
-| The Fabric trial ends (about 2027-02-12) before PB3–PB6 are done; the SQL Server stand-in and the Power BI capacity go with it | Run S6 early in C5. Agree with the owner of the `MySQL-Team` subscription (§1) to use it; that removes the hard deadline. An F2 capacity and an Azure SQL database (proposed) can replace the trial items before it ends; move the model and test data across before about 2027-02-12 |
+| The Fabric trial ends (about 2027-02-12) before PB3–PB6 are done; the SQL Server stand-in and the Power BI capacity go with it | Agree with the owner of the `MySQL-Team` subscription (§1) to use it; that removes the hard deadline. An F2 capacity and an Azure SQL database (proposed) can replace the trial items before it ends; move the model and test data across before about 2027-02-12 |
 | Scope creep from "any source" | Add connectors in order of client demand; the core engine and UI stay unchanged |
 
 ## Go-to-market

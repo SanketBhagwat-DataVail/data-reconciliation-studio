@@ -158,7 +158,7 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Queries run **unfiltered**, as the service principal with a workspace role above Viewer, so RLS does not apply.
 - Measures with built-in logic are compared at their **base measure**; exceptions are decided per measure in the pilot.
 
-**Approach (compare in place, PLAN.md §5):** at run time the connector queries the measure grid from each side into an **in-memory DataFrame**; nothing is staged or copied. The existing runner then compares the two grids with DataComPy, using the dimension columns as the key and a tolerance per measure. Only results and evidence are stored. No engine changes.
+**Approach (compare in place, PLAN.md §5):** at run time the connector queries the measure grid from each side into an **in-memory DataFrame**; nothing is staged or copied. The runner then compares the two grids in memory, using the dimension columns as the key and a tolerance per measure (not DataComPy; user decision 2026-12-17, PB3). Only results and evidence are stored.
 
 ### Prerequisites (we provide them)
 | # | Item | Notes |
@@ -205,11 +205,16 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Evidence recorded per side: DAX text, service principal id, workspace and model ids, **the model's last refresh time** (from the refresh history API), query time and row count.
 - **Done when:** unit tests cover DAX generation and escaping, response parsing and paging (recorded API responses), and an integration test reads `recon_orders_demo` into a DataFrame with no table written.
 
-#### PB3. Runner: read in place and measure compare (week 3)
+#### PB3. Runner: read in place and measure compare (week 3) — ✅ 2026-12-17 (222aa84)
+**Result:** Gold vs `recon_orders_demo` Passed (165 cells, 0 differences); the model against itself Passed; a seeded run found 165/165 differing cells, exactly as SQL ground truth; `Sales YTD` vs the monthly sum Failed as expected (base-measure rule confirmed); a table created after the model refresh gave "Couldn't compare". Details in spike/FINDINGS.md (PB3).
+- **As built, beyond the spec:** a table-side dimension may be a row expression (e.g. `trunc(order_date, 'MM')`), validated like transforms (PB1 had column names only). Evidence is a JSON column `recon_run_summary.evidence` (job identity, the model's service principal, DAX and SQL, model refresh, Delta versions, rows, times). Mismatch kinds: `measure_mismatch`, `missing_in_source` / `missing_in_target`, `unmatched_in_model`. The difference and percentage are not stored; PB5 computes them from the two values. Concurrent runs adding a results column now retry instead of failing.
+- **Two changes accepted by the user (2026-12-17, PLAN.md §8 #18, #19)** are written into the spec below: pinning to the newest version with the same rows, and comparing the grids in memory rather than with DataComPy.
+
+Spec (as built):
 - Runner step `read`: for each non-table side, call the connector and keep the DataFrame in memory. **No staging tables.**
-- Databricks side of a measure check: run the generated `SELECT <dims>, <aggregates> … GROUP BY <dims>` as a DataFrame, **pinned to the Delta version that was current at the model's last refresh** (`TIMESTAMP AS OF <refresh end time>`) for Import-mode models, or to the current version for DirectQuery models (PLAN.md §5, same moment on both sides). The refresh time and the Delta version are recorded as evidence. If time travel can't reach that moment (vacuumed history), the check ends as "Couldn't compare: model refresh older than the table's history".
+- Databricks side of a measure check: run the generated `SELECT <dims>, <aggregates> … GROUP BY <dims>` as a DataFrame, **pinned to the rows at the model's last refresh** for Import-mode models, or to the current version for DirectQuery models (PLAN.md §5, same moment on both sides). The pin is the last commit at or before the refresh end, from `DESCRIBE HISTORY` (`TIMESTAMP AS OF` fails when the refresh is newer than the last commit). The runner then reads the newest version with the same rows, skipping commits that only tidy files (OPTIMIZE, VACUUM, property and constraint changes), because Delta refuses time travel past its 7-day file retention and predictive optimization VACUUMs on its own. Evidence records the refresh time, the version at the refresh, the version read and the commits skipped. If data changed after the refresh and that version is past retention, the check ends "Couldn't compare: model refresh older than the table's history".
 - Blank members: the "(Blank)" dimension member from the model is compared explicitly and reported as "unmatched in model".
-- Route measure checks to DataComPy, with key = dimension aliases and tolerance per measure. The adapter writes the normal `recon_check_result` and `recon_mismatch` rows: kind `measure_mismatch`, the key, the measure alias, both values, the difference and the percentage. Grid rows missing on either side are reported as missing-in-source / missing-in-target.
+- Measure checks are compared **in memory** (engine `measure_grid`, not DataComPy): key = dimension aliases, matched across types (a Power BI month timestamp against a Databricks date), `blank_equals_zero`, tolerance per measure, cap 2M rows then "use a coarser grain". The runner writes the normal `recon_check_result` and `recon_mismatch` rows: kind `measure_mismatch` (column = measure alias), the key and both values; the difference and percentage are computed in the app (PB5). Grid rows missing on either side are reported as missing-in-source / missing-in-target.
 - The run summary stores the evidence from both sides (queries, timestamps, Delta version, model refresh time, row counts, identity). Only the mismatch records are stored, masked and capped, or keys only when the definition asks for it.
 - **Done when:** an integration test against `recon_orders_demo` matches SQL ground truth, for both Databricks ↔ Power BI and Power BI ↔ Power BI (the model compared with itself gives 0 differences). `Sales YTD` compared as a base measure confirms the rule.
 
@@ -281,11 +286,11 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 | PB0 UC HTTP connection for credentials | ✅ Verified 2026-12-15 | A `TYPE HTTP` connection with OAuth M2M and `secret(...)` for the client secret; `http_request` reached both `GET /groups` and `executeQueries` (200) | Access to a Power BI connection can be a `USE CONNECTION` grant. The calls run in SQL and return text, so the runner goes through Spark SQL |
 | PB1 Config v2 | ✅ Feasible | A code change only; `ReconConfig` is pydantic with a version field | Keep the `content_hash()` of v1 configs stable (tested) |
 | PB2 Connector (DAX, paging, evidence) | ✅ Feasible | The pure parts are built and tested; the refresh-history API exists | `SUMMARIZECOLUMNS` drops all-blank rows, which `blank_equals_zero` handles |
-| PB3 Runner, in-memory read + DataComPy | ✅ Feasible | The runner and DataComPy are proven (M2, S7). DataComPy compares any Spark DataFrame, and measure grids are small (≤100k rows per page), so `createDataFrame` in memory is fine on serverless | Lakebridge cannot take in-memory DataFrames, so connector sides always route to DataComPy (already the rule) |
+| PB3 Runner, in-memory read + DataComPy (as built: in-memory grid compare, see PB3) | ✅ Feasible | The runner and DataComPy are proven (M2, S7). DataComPy compares any Spark DataFrame, and measure grids are small (≤100k rows per page), so `createDataFrame` in memory is fine on serverless | Lakebridge cannot take in-memory DataFrames, so connector sides always route to DataComPy (already the rule) |
 | PB4 Wizard | ✅ Feasible | The app's wizard pattern exists (M4) | Listing workspaces and models goes through the UC HTTP connection, so only users with `USE CONNECTION` can list them (PB0 decision); no separate allow-list |
 | PB5 Results and evidence | ✅ Feasible | The investigation screens exist (M6) | — |
 | Four verdicts on existing checks | ✅ Feasible | The runner already records pass/fail per check, whether the detail is complete or sampled, the engine and the duplicate-gate stop (M2/M6) | A results-schema change (a verdict state plus a limits text) and the UI labels; existing runs map as: failed → Failed; gate stop → Couldn't compare; passed on Lakebridge or sampled → Passed with limits |
-| Measure check pinned to the model refresh time | ✅ Feasible | The refresh-history API returns the refresh end time; Delta `TIMESTAMP AS OF` reads that moment | Fails clearly if VACUUM has removed that history (covered by "Couldn't compare") |
+| Measure check pinned to the model refresh time | ✅ Feasible | The refresh-history API returns the refresh end time; Delta `TIMESTAMP AS OF` reads that moment | Fails clearly if VACUUM has removed that history (covered by "Couldn't compare"). As built: pinned through `DESCRIBE HISTORY` and the newest version with the same rows (PB3) |
 | PB6 Hardening | ✅ Feasible | — | Throttling: the service principal counts as one "user" for the 120 requests a minute, shared by all scheduled runs |
 
 **Blockers outside this plan:**
@@ -311,6 +316,8 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
 5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal; models with RLS defined are not supported until XMLA is proven, PLAN.md §8 #16) and compare base measures; exceptions are decided per measure in the pilot.
 6. **Connections screen before the SQL Server spike:** ✅ (user decision, 2026-12-15). New sources of a supported type are set up in the app, with no code (§3a).
+7. **"Can compare" access level:** ✅ (user decision, 2026-12-16). `USE CONNECTION` plus `USE CATALOG`, `USE SCHEMA` and `SELECT` on the foreign catalog, all or nothing (C4).
+8. **SQL Server sources always use DataComPy:** ✅ (user decision after S6, 2026-12-17). Join keys required; ignore-case and ignore-spaces off by default (PLAN.md §8 #15).
 
 ## 6. Progress log
 
