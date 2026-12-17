@@ -311,4 +311,3 @@ Source: the Fabric SQL stand-in, `recon_fabric_sqltest.dbo.spike_orders` (4 rows
 
 ## Pending
 - A check on a real SQL Server (on-premises or Azure SQL, SQL logins, other collations); a lasting SQL Server is still pending from the team.
-- S9: Lakebridge support position.

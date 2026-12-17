@@ -116,26 +116,27 @@ Each slice runs end to end (config → run → result visible) before the next o
 - Types: `sqlserver` (UC connection + foreign catalog) and `powerbi` (UC HTTP connection, reusing the PB0 setup).
 - Unit tests: the form schema per type, and that secret fields never appear in any API response.
 
-#### C2. Connections screen (week 2)
+#### C2. Connections screen (week 2) — ✅ 2026-12-15 (4931411)
 - Admin-only page: list connections (from UC, with type, owner, last test result), add, edit, rotate credentials, archive.
 - Forms generated from the registry; secret inputs are write-only ("set" / "replace", never shown).
 - Created and changed as the signed-in user; missing `CREATE CONNECTION` / `CREATE CATALOG` is shown in plain words.
 
-#### C3. Test connection (week 2)
+#### C3. Test connection (week 2) — ✅ 2026-12-15 (e289d27)
 - Probe per type, from the app: database = list schemas through the foreign catalog plus a read of **one row** (never `count(*)`, so a test never scans a client's large table); API = token request plus a ping endpoint.
 - The Databricks error is the same for a bad host, a blocked port and a wrong database, so the app checks DNS and TCP from its own network to name the failing layer (the app's network is not the warehouse's; the result says so).
 - Errors mapped to plain words: wrong credentials, host not found, network blocked or timed out, no permission, feature not enabled (`remote_query`).
 - Last test time and result stored in Lakebase; every test audited (no secrets in the payload).
 
-#### C4. Access and the wizard (week 3)
-- Grant and revoke `USE CONNECTION` (and `USE CATALOG` on the foreign catalog) to users or groups from the app.
-- The wizard lists only connections the user can use; their tables browse like any UC table.
-- The runner's grant check (M5) includes the connection.
+#### C4. Access and the wizard (week 3) — ✅ 2026-12-17 (1cc0429)
+- One access level, **"can compare"** (user decision, 2026-12-16), granted and removed as a whole from a "Who can compare with it" panel: `USE CONNECTION` on the connection plus `USE CATALOG`, `USE SCHEMA` and `SELECT` on the whole foreign catalog (`USE CATALOG` alone reads no table).
+- Grants run in SQL as the signed-in admin (`SHOW GRANTS` / `GRANT` / `REVOKE`, `sql` scope): the UC permissions REST API needs a `unity-catalog` scope that apps cannot request.
+- The wizard lists only connections the user can compare with; foreign catalogs are picked through their connection, and SQL Server system schemas are hidden.
+- The runner's grant check (M5) includes the connection. **In prod the runner runs as the deployment service principal, which needs "can compare" on each connection** (docs/RUNBOOK.md §6a).
 
-#### C5. End to end with SQL Server
+#### C5. End to end with SQL Server — ✅ 2026-12-17 (ffdc119)
 - Connect, test, grant and run a comparison against `recon_test` with no code change. S2 is already proven by CLI against the Fabric SQL stand-in (§6, 2026-12-15); C5 repeats it through the app.
-- SQL Server form fields for service-principal sign-in (from the API, not in the docs): `host`, `port`, `client_id`, `client_secret`, `token_endpoint`, `oauth_scope`; no `user`. The `client_secret` value is sent through the UC REST API (C0 decision), never as SQL text.
-- Run the S3 source side (Lakebridge over this connection, `uc_connection_name`) and S6 (collation cases) here, early, while the Fabric stand-in exists; they settle PLAN.md §8 #15 and the final go/no-go.
+- SQL Server sign-in: the form asks for tenant, client ID and client secret (service principal) or user and password (SQL login), plus trust server certificate; the app maps them to the UC options (`client_id`, `client_secret`, `token_endpoint`, `oauth_scope`, or `user`/`password`). Secrets go through the UC REST API (C0 decision), never as SQL text.
+- S3 source side and S6 run here (2026-12-17): settled PLAN.md §8 #15, **SQL Server sources always use DataComPy** (details in spike/FINDINGS.md).
 - Rotation runbook for connection credentials.
 
 ## 4. Phase 2 and 3
