@@ -241,7 +241,15 @@ Spec (as built):
 - Validation: names exist in the model; a test query runs with a 1-row preview on each side; a grid-size estimate warns before the paging limit.
 - **Done when:** a non-technical user creates and saves a Power BI ↔ Databricks measure check without writing DAX or SQL.
 
-#### PB5. Results and evidence in the app (week 4)
+#### PB5. Results and evidence in the app (week 4) — built 2026-12-17; screens checked by a server-side render, not yet in a browser
+**Result:** the pilot-style demo `pb5_sales_demo` (Sales Amount and Order Count by Month × Region; orders left out of the Databricks side in EAST 2025-03 and WEST 2024-11) was saved and run from the app: **Failed** with exactly those 2 cells per measure. SQL ground truth matches (EAST 2025-03: 53,989 vs 59,939 orders, −11.0%; WEST 2024-11: 59,351 vs 59,969). Hotspots by dimension point to 2025-03 / EAST and 2024-11 / WEST. Details in spike/FINDINGS.md (PB5).
+- **As built:** a measure run's page opens with a "consumption layer" notice ("matching measures don't prove that every row is correct; row checks do that"). Its checks are titled "Measure checks (consumption layer)" and named in their own words (e.g. "sales: sum(amount) vs Sales Amount"). The grid view filters by measure, ranks dimension values by differing cells (ties broken by summed |difference|), and lists cells with each dimension as a column, both values, the difference (target − source, computed in decimal by the app) and its % of the source. The list of reconciliations labels measure checks "Measure check · consumption layer".
+- The "what was compared" line for measure runs names both sides (the model by name), grid rows, the grain, the measures, the Delta version read (and the version at the model refresh), the model's refresh and the read time.
+- Evidence panel: per side, the connection and service principal, or the table and Delta version (with the commits skipped since the refresh), rows, read times, and the DAX or SQL. The job's identity is shown too.
+- **Deviation:** the evidence is its own CSV download (`evidence.csv`: side, item, value), next to the differences CSV. Putting it into the differences file would break its one-row-per-difference shape. The differences CSV of a measure run gains `difference` and `difference_pct`.
+- Verdicts: measure cells follow the same rules as row-level checks (a stored sample makes "Passed with limits: detail is a sample").
+- The access rule was built in PB4 (each model side's connection must be usable, fail closed); runs follow their definition.
+- Editing a definition saved outside the wizard fills in the workspace and model names, so later runs show the model by name.
 - The run page shows a measure-grid view: differences by dimension value and measure, hotspots by dimension, and filter by measure.
 - An evidence panel shows the DAX and SQL queries, the identity, the model's last refresh time, the Delta version and the query times. It is also included in the CSV export.
 - Results and reports label measure checks "consumption layer" and keep them separate from row-level results, so a matching measure is never presented as proof that the data is correct.
@@ -257,7 +265,8 @@ Spec (as built):
 - Rotation runbook for the service-principal secret; audit events for connection use and mismatch access.
 - Contract test on recorded `executeQueries` responses, so the build fails if the response shape drifts.
 - Throttling budget for scheduled runs; documentation for the client's admin (tenant settings, workspace role, capacity).
-- **Done when:** the PLAN.md §6 security checklist passes for Power BI runs.
+- **Open from PB4–PB5:** the measure wizard and the measure results page have not been clicked through in a browser yet (the browser tool was unavailable; they were checked through the API and a server-side render). Walk through both: create `pb5_sales_demo`-style check in the wizard, then open its run.
+- **Done when:** the PLAN.md §6 security checklist passes for Power BI runs, and the PB4–PB5 screens have been clicked through in a browser.
 
 **Docs check, 2026-12-14 (details in `spike/FINDINGS.md`):**
 - **`executeQueries` does not accept a service principal on models with RLS or SSO,** even though RLS would not filter it. PB0 must test the alternatives on an RLS model: XMLA as the service principal, or a dedicated Contributor user account.

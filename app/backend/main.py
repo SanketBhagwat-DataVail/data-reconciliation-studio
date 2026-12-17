@@ -684,6 +684,7 @@ def get_run(run_id: str, ctx: User) -> dict:
         {"run_id": run_id},
     )
     run["config"] = parse_json(run.pop("config_json", None))
+    run["evidence"] = parse_json(run.get("evidence"))
     config = run["config"] if isinstance(run["config"], dict) else {}
     groups = inv.groups(mismatches, checks)
     complete = inv.overall_complete(run.get("detail_complete"), groups)
@@ -702,6 +703,7 @@ def get_run(run_id: str, ctx: User) -> dict:
     return {
         "run": {**run, "definition_id": ref.definition_id, "version": ref.version},
         "definition": definition_out(definition),
+        "measure": _measure_out(config, run),
         "checks": checks,
         "differences": {
             "groups": groups,
@@ -717,6 +719,34 @@ def get_run(run_id: str, ctx: User) -> dict:
         },
         "warnings": warnings,
     }
+
+
+def _measure_out(config: dict, run: dict) -> dict | None:
+    """A measure check's grain and measures, with each side named, for the run page."""
+    mc = config.get("measure_check")
+    if not mc:
+        return None
+    return {
+        "layer": "consumption",
+        "source": vd.side_name(config.get("source"), run.get("source_table")),
+        "target": vd.side_name(config.get("target"), run.get("target_table")),
+        "dimensions": [d["alias"] for d in mc.get("dimensions") or []],
+        "measures": [
+            {
+                "alias": m["alias"],
+                "source": m["source"],
+                "target": m["target"],
+                "abs_tol": m.get("abs_tol", 0),
+                "rel_tol": m.get("rel_tol", 0),
+            }
+            for m in mc.get("measures") or []
+        ],
+        "blank_equals_zero": mc.get("blank_equals_zero", True),
+    }
+
+
+def _is_measure_run(run: dict) -> bool:
+    return run.get("engine") == inv.MEASURE_ENGINE
 
 
 def _filters(mismatch_type: str | None, column: str | None, key: str | None):
@@ -749,7 +779,7 @@ def run_differences(
     if total is None and offset == 0:
         total = 0
     return {
-        "rows": [{k: v for k, v in r.items() if k != "total"} for r in rows],
+        "rows": inv.with_difference([{k: v for k, v in r.items() if k != "total"} for r in rows]),
         "total": total,
         "offset": offset,
         "limit": limit,
@@ -765,7 +795,7 @@ def export_differences(
     key: str | None = None,
 ):
     """The filtered stored differences as CSV (values as stored: masked columns hashed)."""
-    visible_run(ctx, run_id, [])
+    run, _, _ = visible_run(ctx, run_id, [])
     where, params = _filters(type, column, key)
     table = ctx.s.settings.results_table("recon_mismatch")
     args = {"run_id": run_id, **params}
@@ -791,12 +821,50 @@ def export_differences(
     )
     name = f"recon-run-{run_id}-differences.csv"
     return StreamingResponse(
-        inv.csv_chunks(str(run_id), pages()),
+        inv.csv_chunks(str(run_id), pages(), measure=_is_measure_run(run)),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{name}"',
             "X-Rows-Total": str(total),
             "X-Rows-Exported": str(exported),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/runs/{run_id}/hotspots")
+def run_hotspots(
+    run_id: str,
+    ctx: User,
+    type: str | None = None,
+    column: str | None = None,
+    key: str | None = None,
+) -> dict:
+    """Measure checks: per dimension, the values with the most differing cells."""
+    run, _, _ = visible_run(ctx, run_id, [])
+    if not _is_measure_run(run):
+        raise HTTPException(400, "hotspots by dimension are for measure checks")
+    where, params = _filters(type, column, key)
+    rows = ctx.wh.query(
+        inv.hotspots_sql(ctx.s.settings.results_table("recon_mismatch"), where),
+        {"run_id": run_id, **params},
+    )
+    return {"dimensions": inv.hotspot_groups(rows)}
+
+
+@app.get("/api/runs/{run_id}/evidence.csv")
+def export_evidence(run_id: str, ctx: User):
+    """How each side was read (queries, identities, refresh, versions, times), as CSV."""
+    run, _, _ = visible_run(ctx, run_id, [])
+    evidence = parse_json(run.get("evidence"))
+    if not isinstance(evidence, dict):
+        raise HTTPException(404, "this run has no evidence recorded")
+    ctx.s.store.record(ctx.user, "run.export", "run", str(run_id), {"what": "evidence"})
+    return StreamingResponse(
+        iter([inv.evidence_csv(str(run_id), evidence)]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="recon-run-{run_id}-evidence.csv"',
             "Cache-Control": "no-store",
         },
     )

@@ -144,6 +144,9 @@ export interface DifferenceRow {
   source_value: string | null;
   target_value: string | null;
   is_sampled: boolean;
+  /** Measure checks: target − source and its % of |source|, computed by the app. */
+  difference?: number | null;
+  difference_pct?: number | null;
 }
 
 export interface DifferenceFilter {
@@ -166,6 +169,54 @@ export function exportUrl(runId: string, f: DifferenceFilter) {
   return `/api/runs/${encodeURIComponent(runId)}/differences.csv${differencesQuery(f)}`;
 }
 
+export const evidenceUrl = (runId: string) =>
+  `/api/runs/${encodeURIComponent(runId)}/evidence.csv`;
+
+/** A measure check's grain and measures (PB5). */
+export interface MeasureInfo {
+  layer: "consumption";
+  source: string;
+  target: string;
+  dimensions: string[];
+  measures: { alias: string; source: string; target: string; abs_tol: number; rel_tol: number }[];
+  blank_equals_zero: boolean;
+}
+
+export interface Hotspots {
+  dimensions: {
+    dimension: string;
+    values: { value: string | null; cells: number; abs_difference: number | null }[];
+  }[];
+}
+
+/** How each side was read (runner evidence, PB3). Free-form beyond these fields. */
+export interface SideEvidence {
+  connector?: string;
+  table?: string;
+  query?: string;
+  queries?: string[];
+  connection?: string;
+  workspace_id?: string;
+  dataset_id?: string;
+  service_principal?: string | null;
+  model_refresh?: { end_time?: string; refresh_type?: string; later_refresh_failed?: boolean } | null;
+  delta_version?: number | null;
+  version_at_refresh?: number | null;
+  pinned_to_model_refresh?: string | null;
+  same_data_as_refresh_via?: string[];
+  pages?: number;
+  requests?: number;
+  rows?: number;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface Evidence {
+  run_as?: string;
+  source?: SideEvidence;
+  target?: SideEvidence;
+}
+
 export interface RunDetail {
   run: RunRow & {
     routing_reasons: string[] | null;
@@ -178,8 +229,10 @@ export interface RunDetail {
     config: unknown;
     /** One line: tables, rows, key, filters, Delta versions, read time, engine. */
     compared: string | null;
+    evidence: Evidence | string | null;
   };
   definition: Definition;
+  measure: MeasureInfo | null;
   checks: CheckRow[];
   differences: Differences;
   warnings: string[];
@@ -416,6 +469,8 @@ export const api = {
     put<{ schedule: Schedule }>(`${defPath(id)}/schedule`, body),
   deleteSchedule: (id: string) => del<{ schedule: null }>(`${defPath(id)}/schedule`),
   run: (runId: string) => get<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
+  hotspots: (runId: string, f: DifferenceFilter) =>
+    get<Hotspots>(`/api/runs/${encodeURIComponent(runId)}/hotspots${differencesQuery(f)}`),
   differences: (runId: string, f: DifferenceFilter, offset: number, limit: number) =>
     get<{ rows: DifferenceRow[]; total: number | null; offset: number; limit: number }>(
       `/api/runs/${encodeURIComponent(runId)}/differences${differencesQuery(f, { offset, limit })}`,

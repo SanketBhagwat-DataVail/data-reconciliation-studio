@@ -139,3 +139,87 @@ def test_overall_complete():
     assert inv.overall_complete(None, [done, part]) is False
     assert inv.overall_complete(None, [done, {"complete": None}]) is None
     assert inv.overall_complete(None, []) is None
+
+
+# ---------- measure checks (PB5) ----------
+
+
+def test_measure_groups_take_their_counts_from_the_measure_checks():
+    stored = [
+        {"mismatch_type": "measure_mismatch", "column_name": "sales", "rows": 165},
+        {"mismatch_type": "unmatched_in_model", "column_name": None, "rows": 1},
+    ]
+    checks = [
+        {"check_name": "measure:sales", "observed": 165, "details": {"pct": 100.0}},
+        {"check_name": "unmatched_in_model", "observed": 1, "details": {}},
+    ]
+    g = {x["mismatch_type"]: x for x in inv.groups(stored, checks)}
+    assert g["measure_mismatch"]["total"] == 165 and g["measure_mismatch"]["complete"]
+    assert g["unmatched_in_model"]["total"] == 1
+    assert inv.where_clause("measure_mismatch", "sales", None)[1] == {
+        "mismatch_type": "measure_mismatch",
+        "column_name": "sales",
+    }
+
+
+def test_difference_is_target_minus_source_with_percentage():
+    row = {"mismatch_type": "measure_mismatch", "source_value": "48779", "target_value": "49786"}
+    d, pct = inv.difference(row)
+    assert d == 1007 and pct == pytest.approx(2.0644, abs=1e-4)
+    assert inv.difference({**row, "source_value": "0"}) == (49786, None)
+    assert inv.difference({**row, "target_value": "[hidden]"}) == (None, None)
+    assert inv.difference({**row, "mismatch_type": "missing_in_target"}) == (None, None)
+    assert inv.with_difference([row])[0]["difference"] == 1007
+
+
+def test_measure_csv_adds_difference_columns():
+    rows = [
+        {
+            "mismatch_type": "measure_mismatch",
+            "column_name": "orders",
+            "key_json": '{"month": "2024-01-01", "region": "CENTRAL"}',
+            "source_value": "48779",
+            "target_value": "49786",
+            "is_sampled": False,
+        }
+    ]
+    text = "".join(inv.csv_chunks("r1", [rows], measure=True))
+    header, line = list(csv.reader(io.StringIO(text)))
+    assert header == inv.MEASURE_EXPORT_COLUMNS
+    assert dict(zip(header, line, strict=True))["difference"] == "1007.0"
+    big = {**rows[0], "source_value": "293318331.85", "target_value": "299383941.14"}
+    assert inv.difference(big)[0] == 6065609.29
+    assert dict(zip(header, line, strict=True))["difference_pct"] == "2.064413"
+
+
+def test_hotspots_sql_and_groups():
+    sql = inv.hotspots_sql("c.s.recon_mismatch", "run_id = :run_id")
+    assert "explode(from_json(key_json, 'map<string,string>'))" in sql
+    assert f"<= {inv.HOTSPOT_TOP}" in sql
+    out = inv.hotspot_groups(
+        [
+            {"dimension": "month", "value": "2024-01-01", "cells": 10, "abs_difference": 5.0},
+            {"dimension": "region", "value": "EAST", "cells": 3, "abs_difference": None},
+        ]
+    )
+    assert [g["dimension"] for g in out] == ["month", "region"]
+    assert out[1]["values"] == [{"value": "EAST", "cells": 3, "abs_difference": None}]
+
+
+def test_evidence_csv_flattens_sides_and_queries():
+    ev = {
+        "run_as": "someone",
+        "target": {"connector": "powerbi", "queries": ["EVALUATE 1", "=EVALUATE 2"]},
+        "source": {"delta_version": 5, "model": {"end_time": "t"}},
+    }
+    rows = inv.evidence_rows(ev)
+    assert ("run", "run_as", "someone") in rows
+    assert ("target", "queries[2]", "=EVALUATE 2") in rows
+    assert ("source", "model.end_time", "t") in rows
+    text = inv.evidence_csv("r1", ev)
+    assert "'=EVALUATE 2" in text  # formula guard
+
+
+def test_measure_detail_note():
+    assert "cell" in inv.detail_note("measure_grid", True, None)
+    assert "cells are stored" in inv.detail_note("measure_grid", False, 10_000)

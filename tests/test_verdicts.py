@@ -125,3 +125,47 @@ def test_new_columns_reach_existing_tables():
     assert missing_columns(DDL["recon_check_result"], cols) == []
     # Types with angle brackets survive the split.
     assert ("routing_reasons", "ARRAY<STRING>") in ddl_columns(DDL["recon_run_summary"])
+
+
+MEASURE_CONFIG = {
+    "source": {"catalog": "sandbox", "schema": "recon_test", "table": "orders_target"},
+    "target": {
+        "kind": "powerbi_model",
+        "connection": "recon_pbi",
+        "workspace_id": "w",
+        "dataset_id": "d",
+        "workspace_name": "recon-pb0",
+        "dataset_name": "recon_orders_demo",
+    },
+    "measure_check": {
+        "dimensions": [{"alias": "month"}, {"alias": "region"}],
+        "measures": [{"alias": "sales"}, {"alias": "orders"}],
+    },
+}
+
+
+def test_measure_compared_line_names_the_layer_refresh_and_version():
+    run = {
+        "engine": "measure_grid",
+        "source_table": "sandbox.recon_test.orders_target",
+        "target_table": "powerbi:w/d",
+        "source_rows": 165,
+        "target_rows": 165,
+        "started_at": "2026-12-17T10:36:32Z",
+        "evidence": '{"source": {"connector": "databricks", "delta_version": 5,'
+        ' "version_at_refresh": 3}, "target": {"connector": "powerbi",'
+        ' "model_refresh": {"end_time": "2026-12-14T16:51:25.843Z"}}}',
+    }
+    line = vd.compared_line(run, MEASURE_CONFIG)
+    assert line.startswith("Measure check (consumption layer): sandbox.recon_test.orders_target")
+    assert "vs Power BI model recon-pb0 / recon_orders_demo" in line
+    assert "165 vs 165 grid rows at month × region" in line
+    assert "model refreshed 2026-12-14 16:51 UTC" in line
+    assert "Delta version 5 (same rows as version 3, current at the refresh)" in line
+
+
+def test_sampled_measure_cells_are_passed_with_limits():
+    v, note = vd.check_verdict(
+        "measure:sales", True, 3, {"pct": 0.1}, engine="measure_grid", detail_complete=False
+    )
+    assert v == vd.PASSED_WITH_LIMITS and note == vd.SAMPLE

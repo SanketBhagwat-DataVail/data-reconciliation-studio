@@ -301,6 +301,33 @@ export function MeasureWizard({ definitionId, config }: { definitionId?: string;
     [step > 0, table, fullName(form.sourceTable)],
   );
 
+  // A config saved outside the wizard may lack the names: look them up once, so the
+  // saved version (and its runs) show the model by name.
+  useEffect(() => {
+    if (!config) return;
+    const fill = async (side: "target" | "sourceModel") => {
+      const m = form[side];
+      if (!modelChosen(m) || (m.workspace_name && m.dataset_name)) return;
+      try {
+        const [ws, ds] = await Promise.all([
+          api.powerbiWorkspaces(m.connection),
+          api.powerbiModels(m.connection, m.workspace_id),
+        ]);
+        const w = ws.items.find((x) => x.id === m.workspace_id);
+        const d = ds.items.find((x) => x.id === m.dataset_id);
+        setForm((f) => ({
+          ...f,
+          [side]: { ...f[side], workspace_name: w?.name ?? "", dataset_name: d?.name ?? "" },
+        }));
+      } catch {
+        /* names are for display only */
+      }
+    };
+    fill("target");
+    if (form.sourceKind === "model") fill("sourceModel");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const sidesChosen = modelChosen(t) && (table ? tableChosen(form.sourceTable) : modelChosen(s));
   const sameModel = !table && modelChosen(s) && s.dataset_id === t.dataset_id;
   const dimsOk = form.dims.every((d) => d.tColumn && (d.sRaw !== null || d.sColumn));

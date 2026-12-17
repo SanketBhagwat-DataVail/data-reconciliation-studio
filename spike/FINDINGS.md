@@ -341,6 +341,23 @@ Tested through the app's API as the signed-in user (the browser tool wasn't avai
 - The app's Power BI calls use the same `http_request` through the user's warehouse session, so `USE CONNECTION` is checked for the user, not the app.
 - A model side's visibility check is one `GET /groups?$top=1` through its connection per user, cached like table probes.
 
+## PB5 — measure results and evidence in the app (2026-12-17)
+
+Demo `pb5_sales_demo`, saved and run from the app (run 934746816010358): Sales Amount (tolerance 0.01%) and Order Count by Month × Region, with orders left out of the Databricks side in two cells.
+
+| Cell | Databricks (source) | Model (target) | Difference |
+|---|---|---|---|
+| EAST 2025-03, orders | 53,989 | 59,939 | +5,950 (+11.02%) |
+| EAST 2025-03, sales | 269,343,041.90 | 299,018,607.95 | +29,675,566.05 (+11.02%) |
+| WEST 2024-11, orders | 59,351 | 59,969 | +618 (+1.04%) |
+| WEST 2024-11, sales | 297,009,365.56 | 300,108,456.05 | +3,099,090.49 (+1.04%) |
+
+- **Failed**, 2 of 165 cells per measure; the other 163 equal. SQL on `orders_target` version 5 gives the same counts and sums for both cells.
+- Hotspots: month 2025-03-01 and 2024-11-01, region EAST and WEST, two cells each, ranked by summed |difference|.
+- The run page, the differences CSV (with `difference`, `difference_pct`) and the evidence CSV were read through the app's API; the new components were rendered server-side with the live run's JSON (the browser tool wasn't available).
+- Differences are computed in decimal: in float, 299,383,941.14 − 293,318,331.85 printed as 6,065,609.289999962.
+- Found: the PB3 definitions in the app (`pb3_*`) show no runs. The PB3 runs were started from config files and don't link to those definitions. Runs started from the app link as expected.
+
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).
 

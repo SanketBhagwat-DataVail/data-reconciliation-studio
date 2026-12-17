@@ -18,6 +18,7 @@ import {
   when,
 } from "./ui";
 import { Investigation } from "./investigate";
+import { ConsumptionBanner, EvidencePanel, MeasureInvestigation, measureCheckLabel } from "./measure_results";
 import { IssueList } from "./wizard";
 
 const POLL_MS = 5000;
@@ -105,6 +106,13 @@ export function DefinitionsPage() {
                   <tr key={d.definition_id}>
                     <td>
                       <Link to={`/definitions/${d.definition_id}`}>{d.name}</Link>
+                      {d.kind === "measure" && (
+                        <div>
+                          <span className="badge info" title="Compares what the reports show, not single rows">
+                            Measure check · consumption layer
+                          </span>
+                        </div>
+                      )}
                       {d.description && <div className="hint">{d.description}</div>}
                     </td>
                     <td className="mono small">
@@ -440,8 +448,9 @@ export function RunPage({ runId }: { runId: string }) {
     ) : (
       <ErrorState message={load.message} status={load.status} retry={retry} />
     );
-  const { run, definition: d, checks, differences, warnings } = load.data;
+  const { run, definition: d, checks, differences, warnings, measure } = load.data;
   const failed = checks.filter((c) => c.passed === false).length;
+  const label = (name: string) => (measure && measureCheckLabel(name, measure)) || checkLabel(name);
 
   return (
     <>
@@ -492,6 +501,7 @@ export function RunPage({ runId }: { runId: string }) {
         </div>
       )}
 
+      {measure && <ConsumptionBanner m={measure} />}
       {run.compared && (
         <p className="compared">
           <span className="hint">What was compared:</span> {run.compared}
@@ -499,12 +509,21 @@ export function RunPage({ runId }: { runId: string }) {
       )}
       <section className="tiles">
         <Tile label="Checks failed" value={`${failed} of ${checks.length}`} tone={failed ? "bad" : "ok"} />
-        <Tile label="Source rows" value={num(run.source_rows)} hint={`Delta version ${num(run.source_version)}`} />
-        <Tile label="Target rows" value={num(run.target_rows)} hint={`Delta version ${num(run.target_version)}`} />
+        {measure ? (
+          <>
+            <Tile label="Source grid rows" value={num(run.source_rows)} hint={measure.source} />
+            <Tile label="Target grid rows" value={num(run.target_rows)} hint={measure.target} />
+          </>
+        ) : (
+          <>
+            <Tile label="Source rows" value={num(run.source_rows)} hint={`Delta version ${num(run.source_version)}`} />
+            <Tile label="Target rows" value={num(run.target_rows)} hint={`Delta version ${num(run.target_version)}`} />
+          </>
+        )}
         <Tile label="Engine" value={run.engine ?? "—"} hint={run.engine_ref ?? undefined} />
       </section>
 
-      <h2>Checks</h2>
+      <h2>{measure ? "Measure checks (consumption layer)" : "Checks"}</h2>
       <table className="grid">
         <thead>
           <tr>
@@ -518,7 +537,7 @@ export function RunPage({ runId }: { runId: string }) {
         <tbody>
           {checks.map((c) => (
             <tr key={c.check_name} className={c.passed === false ? "row-bad" : undefined}>
-              <td>{checkLabel(c.check_name)}</td>
+              <td>{label(c.check_name)}</td>
               <td>
                 <VerdictBadge verdict={c.verdict} />
               </td>
@@ -535,12 +554,17 @@ export function RunPage({ runId }: { runId: string }) {
       {active ? (
         <p className="sub">Differences appear here when the run finishes.</p>
       ) : (
-        <Investigation key={run.run_id} runId={String(run.run_id)} differences={differences} />
+        measure ? (
+          <MeasureInvestigation key={run.run_id} runId={String(run.run_id)} differences={differences} m={measure} />
+        ) : (
+          <Investigation key={run.run_id} runId={String(run.run_id)} differences={differences} />
+        )
       )}
+      {measure && !active && <EvidencePanel runId={String(run.run_id)} evidence={run.evidence} m={measure} />}
 
       {(run.routing_reasons?.length || run.warnings?.length) && (
         <>
-          <h2>Engine choice</h2>
+          <h2>{measure ? "How it was read" : "Engine choice"}</h2>
           <ul className="plain">
             {run.routing_reasons?.map((r) => <li key={r}>{r}</li>)}
           </ul>

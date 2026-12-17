@@ -271,3 +271,11 @@ a.choice { display: block; color: inherit; text-decoration: none; }
 a.choice:hover { border-color: var(--accent); }
 a.choice h2 { margin: 0 0 6px; font-size: 16px; }
 .field.narrow { max-width: 360px; margin-top: 12px; }
+
+/* Measure check results (PB5) */
+.notice.layer { background: var(--info-bg); color: var(--ink); border-color: color-mix(in srgb, var(--info) 40%, transparent); }
+.evidence { margin-top: 24px; }
+.evidence-side h3 { margin: 8px 0; font-size: 14px; }
+.evidence pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--bg); padding: 8px; border-radius: 6px; }
+.query summary { cursor: pointer; font-size: 13px; margin: 6px 0; }
+h4.mono { margin: 8px 0 4px; font-size: 13px; }
