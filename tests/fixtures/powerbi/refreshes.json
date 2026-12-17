@@ -1,0 +1,32 @@
+{
+ "status": 200,
+ "body": {
+  "@odata.context": "https://wabi-india-central-a-primary-redirect.analysis.windows.net/v1.0/myorg/groups/e7e5a1da-8c2a-4301-96f4-94342b269294/$metadata#refreshes",
+  "value": [
+   {
+    "requestId": "5fede22b-8f27-48f2-a6d4-b789fb1201a2",
+    "id": 782390689,
+    "refreshType": "ViaApi",
+    "startTime": "2026-12-14T16:51:23.547Z",
+    "endTime": "2026-12-14T16:51:25.843Z",
+    "status": "Completed",
+    "refreshAttempts": [
+     {
+      "attemptId": 1,
+      "startTime": "2026-12-14T16:51:23.6556299Z",
+      "endTime": "2026-12-14T16:51:25.0306329Z",
+      "type": "Data",
+      "executionMetrics": []
+     },
+     {
+      "attemptId": 1,
+      "startTime": "2026-12-14T16:51:25.2493873Z",
+      "endTime": "2026-12-14T16:51:25.4681407Z",
+      "type": "Query",
+      "executionMetrics": []
+     }
+    ]
+   }
+  ]
+ }
+}

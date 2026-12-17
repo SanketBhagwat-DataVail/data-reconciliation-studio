@@ -1,0 +1,1005 @@
+{
+ "status": 200,
+ "body": {
+  "results": [
+   {
+    "tables": [
+     {
+      "rows": [
+       {
+        "Orders[Month]": "2024-01-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299383941.14,
+        "[orders]": 59862
+       },
+       {
+        "Orders[Month]": "2024-02-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299468711.72,
+        "[orders]": 59871
+       },
+       {
+        "Orders[Month]": "2024-03-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298201377.62,
+        "[orders]": 59753
+       },
+       {
+        "Orders[Month]": "2024-04-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299578412.08,
+        "[orders]": 59993
+       },
+       {
+        "Orders[Month]": "2024-05-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298816220.86,
+        "[orders]": 59800
+       },
+       {
+        "Orders[Month]": "2024-06-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299157781.77,
+        "[orders]": 59767
+       },
+       {
+        "Orders[Month]": "2024-07-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298606767.18,
+        "[orders]": 59873
+       },
+       {
+        "Orders[Month]": "2024-08-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299293346.36,
+        "[orders]": 59946
+       },
+       {
+        "Orders[Month]": "2024-09-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 301362113.21,
+        "[orders]": 60284
+       },
+       {
+        "Orders[Month]": "2024-10-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 348159211.62,
+        "[orders]": 69802
+       },
+       {
+        "Orders[Month]": "2024-11-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299091520.56,
+        "[orders]": 59686
+       },
+       {
+        "Orders[Month]": "2024-12-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299354085.81,
+        "[orders]": 59931
+       },
+       {
+        "Orders[Month]": "2025-01-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298787689.54,
+        "[orders]": 59754
+       },
+       {
+        "Orders[Month]": "2025-02-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298592689.64,
+        "[orders]": 59818
+       },
+       {
+        "Orders[Month]": "2025-03-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 300090556.33,
+        "[orders]": 60011
+       },
+       {
+        "Orders[Month]": "2025-04-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 300531760.16,
+        "[orders]": 60349
+       },
+       {
+        "Orders[Month]": "2025-05-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 300439907.43,
+        "[orders]": 60158
+       },
+       {
+        "Orders[Month]": "2025-06-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 300006835.85,
+        "[orders]": 59681
+       },
+       {
+        "Orders[Month]": "2025-07-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 297595415.77,
+        "[orders]": 59351
+       },
+       {
+        "Orders[Month]": "2025-08-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298524809.06,
+        "[orders]": 59806
+       },
+       {
+        "Orders[Month]": "2025-09-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 301125292.06,
+        "[orders]": 60164
+       },
+       {
+        "Orders[Month]": "2025-10-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 349655337.84,
+        "[orders]": 70014
+       },
+       {
+        "Orders[Month]": "2025-11-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298743729.53,
+        "[orders]": 59716
+       },
+       {
+        "Orders[Month]": "2025-12-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 299917446.55,
+        "[orders]": 59987
+       },
+       {
+        "Orders[Month]": "2026-01-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 298069261.35,
+        "[orders]": 59632
+       },
+       {
+        "Orders[Month]": "2026-02-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 297431053.8,
+        "[orders]": 59313
+       },
+       {
+        "Orders[Month]": "2026-03-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 300397320.16,
+        "[orders]": 60074
+       },
+       {
+        "Orders[Month]": "2026-04-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 301501737.92,
+        "[orders]": 60229
+       },
+       {
+        "Orders[Month]": "2026-05-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 301543489.83,
+        "[orders]": 60075
+       },
+       {
+        "Orders[Month]": "2026-06-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 297920904.54,
+        "[orders]": 59630
+       },
+       {
+        "Orders[Month]": "2026-07-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 297180731.56,
+        "[orders]": 59615
+       },
+       {
+        "Orders[Month]": "2026-08-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 300141670.9,
+        "[orders]": 59901
+       },
+       {
+        "Orders[Month]": "2026-09-01T00:00:00",
+        "Orders[Region]": "CENTRAL",
+        "[sales]": 300511126.92,
+        "[orders]": 59984
+       },
+       {
+        "Orders[Month]": "2024-01-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300749510.92,
+        "[orders]": 60096
+       },
+       {
+        "Orders[Month]": "2024-02-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 298367970.0,
+        "[orders]": 59684
+       },
+       {
+        "Orders[Month]": "2024-03-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300518474.05,
+        "[orders]": 60050
+       },
+       {
+        "Orders[Month]": "2024-04-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 301963070.09,
+        "[orders]": 60339
+       },
+       {
+        "Orders[Month]": "2024-05-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 301111875.56,
+        "[orders]": 60044
+       },
+       {
+        "Orders[Month]": "2024-06-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 299869849.57,
+        "[orders]": 60051
+       },
+       {
+        "Orders[Month]": "2024-07-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 350001293.32,
+        "[orders]": 70035
+       },
+       {
+        "Orders[Month]": "2024-08-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 299735151.48,
+        "[orders]": 60085
+       },
+       {
+        "Orders[Month]": "2024-09-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 298969519.38,
+        "[orders]": 59837
+       },
+       {
+        "Orders[Month]": "2024-10-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 296431499.3,
+        "[orders]": 59622
+       },
+       {
+        "Orders[Month]": "2024-11-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300847640.89,
+        "[orders]": 60060
+       },
+       {
+        "Orders[Month]": "2024-12-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 298671335.86,
+        "[orders]": 59853
+       },
+       {
+        "Orders[Month]": "2025-01-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300440688.13,
+        "[orders]": 60076
+       },
+       {
+        "Orders[Month]": "2025-02-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 299125629.0,
+        "[orders]": 59891
+       },
+       {
+        "Orders[Month]": "2025-03-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 299018607.95,
+        "[orders]": 59939
+       },
+       {
+        "Orders[Month]": "2025-04-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 298942507.44,
+        "[orders]": 59704
+       },
+       {
+        "Orders[Month]": "2025-05-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 298458871.16,
+        "[orders]": 59720
+       },
+       {
+        "Orders[Month]": "2025-06-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300986634.93,
+        "[orders]": 60191
+       },
+       {
+        "Orders[Month]": "2025-07-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 351749398.77,
+        "[orders]": 70297
+       },
+       {
+        "Orders[Month]": "2025-08-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300389651.35,
+        "[orders]": 59875
+       },
+       {
+        "Orders[Month]": "2025-09-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300546181.05,
+        "[orders]": 60150
+       },
+       {
+        "Orders[Month]": "2025-10-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 299448939.78,
+        "[orders]": 60083
+       },
+       {
+        "Orders[Month]": "2025-11-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 299867535.22,
+        "[orders]": 59876
+       },
+       {
+        "Orders[Month]": "2025-12-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 298358319.62,
+        "[orders]": 59812
+       },
+       {
+        "Orders[Month]": "2026-01-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 299478656.42,
+        "[orders]": 59738
+       },
+       {
+        "Orders[Month]": "2026-02-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 298683018.59,
+        "[orders]": 59899
+       },
+       {
+        "Orders[Month]": "2026-03-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 302143048.66,
+        "[orders]": 60358
+       },
+       {
+        "Orders[Month]": "2026-04-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 300943051.21,
+        "[orders]": 60052
+       },
+       {
+        "Orders[Month]": "2026-05-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 301123342.87,
+        "[orders]": 60203
+       },
+       {
+        "Orders[Month]": "2026-06-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 304812755.5,
+        "[orders]": 60649
+       },
+       {
+        "Orders[Month]": "2026-07-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 352671129.81,
+        "[orders]": 70426
+       },
+       {
+        "Orders[Month]": "2026-08-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 302088210.02,
+        "[orders]": 60140
+       },
+       {
+        "Orders[Month]": "2026-09-01T00:00:00",
+        "Orders[Region]": "EAST",
+        "[sales]": 250976163.6,
+        "[orders]": 50267
+       },
+       {
+        "Orders[Month]": "2024-01-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 351776453.18,
+        "[orders]": 70394
+       },
+       {
+        "Orders[Month]": "2024-02-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 249746759.41,
+        "[orders]": 49786
+       },
+       {
+        "Orders[Month]": "2024-03-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 350937861.94,
+        "[orders]": 70405
+       },
+       {
+        "Orders[Month]": "2024-04-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 299598773.94,
+        "[orders]": 59925
+       },
+       {
+        "Orders[Month]": "2024-05-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 300371339.84,
+        "[orders]": 60014
+       },
+       {
+        "Orders[Month]": "2024-06-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 300688823.25,
+        "[orders]": 60130
+       },
+       {
+        "Orders[Month]": "2024-07-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 299185285.26,
+        "[orders]": 59882
+       },
+       {
+        "Orders[Month]": "2024-08-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 298479608.66,
+        "[orders]": 59812
+       },
+       {
+        "Orders[Month]": "2024-09-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 300247779.44,
+        "[orders]": 59986
+       },
+       {
+        "Orders[Month]": "2024-10-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 299798142.16,
+        "[orders]": 59945
+       },
+       {
+        "Orders[Month]": "2024-11-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 300436857.46,
+        "[orders]": 60120
+       },
+       {
+        "Orders[Month]": "2024-12-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 349715742.98,
+        "[orders]": 70016
+       },
+       {
+        "Orders[Month]": "2025-01-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 298926227.96,
+        "[orders]": 59779
+       },
+       {
+        "Orders[Month]": "2025-02-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 249409991.27,
+        "[orders]": 49840
+       },
+       {
+        "Orders[Month]": "2025-03-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 353379009.8,
+        "[orders]": 70489
+       },
+       {
+        "Orders[Month]": "2025-04-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 299784798.6,
+        "[orders]": 60061
+       },
+       {
+        "Orders[Month]": "2025-05-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 296280135.36,
+        "[orders]": 59329
+       },
+       {
+        "Orders[Month]": "2025-06-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 299702755.94,
+        "[orders]": 59976
+       },
+       {
+        "Orders[Month]": "2025-07-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 302808562.34,
+        "[orders]": 60347
+       },
+       {
+        "Orders[Month]": "2025-08-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 302065599.84,
+        "[orders]": 60415
+       },
+       {
+        "Orders[Month]": "2025-09-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 299853283.72,
+        "[orders]": 59710
+       },
+       {
+        "Orders[Month]": "2025-10-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 296991534.67,
+        "[orders]": 59657
+       },
+       {
+        "Orders[Month]": "2025-11-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 302452031.8,
+        "[orders]": 60232
+       },
+       {
+        "Orders[Month]": "2025-12-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 346684041.84,
+        "[orders]": 69607
+       },
+       {
+        "Orders[Month]": "2026-01-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 300246510.72,
+        "[orders]": 59979
+       },
+       {
+        "Orders[Month]": "2026-02-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 250419864.85,
+        "[orders]": 50162
+       },
+       {
+        "Orders[Month]": "2026-03-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 350098892.34,
+        "[orders]": 69859
+       },
+       {
+        "Orders[Month]": "2026-04-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 301052484.72,
+        "[orders]": 60169
+       },
+       {
+        "Orders[Month]": "2026-05-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 298425245.95,
+        "[orders]": 59651
+       },
+       {
+        "Orders[Month]": "2026-06-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 301750093.12,
+        "[orders]": 60290
+       },
+       {
+        "Orders[Month]": "2026-07-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 300461897.9,
+        "[orders]": 59948
+       },
+       {
+        "Orders[Month]": "2026-08-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 298865852.75,
+        "[orders]": 59701
+       },
+       {
+        "Orders[Month]": "2026-09-01T00:00:00",
+        "Orders[Region]": "NORTH",
+        "[sales]": 253551950.66,
+        "[orders]": 50462
+       },
+       {
+        "Orders[Month]": "2024-01-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 301471975.23,
+        "[orders]": 60339
+       },
+       {
+        "Orders[Month]": "2024-02-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 300190518.44,
+        "[orders]": 60119
+       },
+       {
+        "Orders[Month]": "2024-03-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 301891178.74,
+        "[orders]": 60423
+       },
+       {
+        "Orders[Month]": "2024-04-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 298737816.34,
+        "[orders]": 59830
+       },
+       {
+        "Orders[Month]": "2024-05-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 349817767.63,
+        "[orders]": 70095
+       },
+       {
+        "Orders[Month]": "2024-06-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 301031458.53,
+        "[orders]": 60516
+       },
+       {
+        "Orders[Month]": "2024-07-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 301427351.05,
+        "[orders]": 60255
+       },
+       {
+        "Orders[Month]": "2024-08-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299817452.53,
+        "[orders]": 59787
+       },
+       {
+        "Orders[Month]": "2024-09-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 298930190.85,
+        "[orders]": 60056
+       },
+       {
+        "Orders[Month]": "2024-10-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299195648.4,
+        "[orders]": 59921
+       },
+       {
+        "Orders[Month]": "2024-11-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299402475.41,
+        "[orders]": 60072
+       },
+       {
+        "Orders[Month]": "2024-12-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299083187.89,
+        "[orders]": 59867
+       },
+       {
+        "Orders[Month]": "2025-01-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 352477733.92,
+        "[orders]": 70390
+       },
+       {
+        "Orders[Month]": "2025-02-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 250065950.29,
+        "[orders]": 49891
+       },
+       {
+        "Orders[Month]": "2025-03-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 300805732.31,
+        "[orders]": 59960
+       },
+       {
+        "Orders[Month]": "2025-04-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 298511218.6,
+        "[orders]": 59766
+       },
+       {
+        "Orders[Month]": "2025-05-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 350781280.97,
+        "[orders]": 70250
+       },
+       {
+        "Orders[Month]": "2025-06-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299512827.06,
+        "[orders]": 59849
+       },
+       {
+        "Orders[Month]": "2025-07-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299800676.66,
+        "[orders]": 59858
+       },
+       {
+        "Orders[Month]": "2025-08-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 300048043.24,
+        "[orders]": 59837
+       },
+       {
+        "Orders[Month]": "2025-09-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299143066.71,
+        "[orders]": 59875
+       },
+       {
+        "Orders[Month]": "2025-10-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299599903.46,
+        "[orders]": 59998
+       },
+       {
+        "Orders[Month]": "2025-11-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299261639.67,
+        "[orders]": 59868
+       },
+       {
+        "Orders[Month]": "2025-12-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 302138979.88,
+        "[orders]": 60184
+       },
+       {
+        "Orders[Month]": "2026-01-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 351851353.36,
+        "[orders]": 70106
+       },
+       {
+        "Orders[Month]": "2026-02-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 249996623.38,
+        "[orders]": 49965
+       },
+       {
+        "Orders[Month]": "2026-03-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 298157278.72,
+        "[orders]": 59721
+       },
+       {
+        "Orders[Month]": "2026-04-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 300779690.91,
+        "[orders]": 60050
+       },
+       {
+        "Orders[Month]": "2026-05-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 349455850.27,
+        "[orders]": 69953
+       },
+       {
+        "Orders[Month]": "2026-06-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 297152137.71,
+        "[orders]": 59428
+       },
+       {
+        "Orders[Month]": "2026-07-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 296591438.52,
+        "[orders]": 59361
+       },
+       {
+        "Orders[Month]": "2026-08-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 299832293.54,
+        "[orders]": 60163
+       },
+       {
+        "Orders[Month]": "2026-09-01T00:00:00",
+        "Orders[Region]": "SOUTH",
+        "[sales]": 250319127.88,
+        "[orders]": 50097
+       },
+       {
+        "Orders[Month]": "2024-01-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300598418.87,
+        "[orders]": 60148
+       },
+       {
+        "Orders[Month]": "2024-02-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 295841155.24,
+        "[orders]": 59439
+       },
+       {
+        "Orders[Month]": "2024-03-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 298871904.81,
+        "[orders]": 59979
+       },
+       {
+        "Orders[Month]": "2024-04-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 296792658.33,
+        "[orders]": 59670
+       },
+       {
+        "Orders[Month]": "2024-05-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 301191886.71,
+        "[orders]": 60176
+       },
+       {
+        "Orders[Month]": "2024-06-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300719944.12,
+        "[orders]": 60230
+       },
+       {
+        "Orders[Month]": "2024-07-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 297301517.25,
+        "[orders]": 59639
+       },
+       {
+        "Orders[Month]": "2024-08-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 348883086.08,
+        "[orders]": 69638
+       },
+       {
+        "Orders[Month]": "2024-09-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 302367709.84,
+        "[orders]": 60322
+       },
+       {
+        "Orders[Month]": "2024-10-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 298473965.87,
+        "[orders]": 59693
+       },
+       {
+        "Orders[Month]": "2024-11-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300108456.05,
+        "[orders]": 59969
+       },
+       {
+        "Orders[Month]": "2024-12-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 298777336.76,
+        "[orders]": 60024
+       },
+       {
+        "Orders[Month]": "2025-01-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300076353.75,
+        "[orders]": 59876
+       },
+       {
+        "Orders[Month]": "2025-02-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 298513469.75,
+        "[orders]": 59965
+       },
+       {
+        "Orders[Month]": "2025-03-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 298099060.91,
+        "[orders]": 59857
+       },
+       {
+        "Orders[Month]": "2025-04-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 299312783.04,
+        "[orders]": 59847
+       },
+       {
+        "Orders[Month]": "2025-05-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300508256.98,
+        "[orders]": 60287
+       },
+       {
+        "Orders[Month]": "2025-06-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 299340686.54,
+        "[orders]": 59866
+       },
+       {
+        "Orders[Month]": "2025-07-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 296643592.43,
+        "[orders]": 59537
+       },
+       {
+        "Orders[Month]": "2025-08-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 346252284.31,
+        "[orders]": 69289
+       },
+       {
+        "Orders[Month]": "2025-09-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 301674294.04,
+        "[orders]": 60147
+       },
+       {
+        "Orders[Month]": "2025-10-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 298505686.75,
+        "[orders]": 59621
+       },
+       {
+        "Orders[Month]": "2025-11-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 302928848.18,
+        "[orders]": 60392
+       },
+       {
+        "Orders[Month]": "2025-12-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300687935.63,
+        "[orders]": 60336
+       },
+       {
+        "Orders[Month]": "2026-01-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300888496.97,
+        "[orders]": 60226
+       },
+       {
+        "Orders[Month]": "2026-02-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 298493460.58,
+        "[orders]": 59862
+       },
+       {
+        "Orders[Month]": "2026-03-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300367225.2,
+        "[orders]": 59882
+       },
+       {
+        "Orders[Month]": "2026-04-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 301944145.48,
+        "[orders]": 60309
+       },
+       {
+        "Orders[Month]": "2026-05-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 300178181.62,
+        "[orders]": 60035
+       },
+       {
+        "Orders[Month]": "2026-06-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 302101436.36,
+        "[orders]": 60242
+       },
+       {
+        "Orders[Month]": "2026-07-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 299695636.62,
+        "[orders]": 59955
+       },
+       {
+        "Orders[Month]": "2026-08-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 348419337.96,
+        "[orders]": 69842
+       },
+       {
+        "Orders[Month]": "2026-09-01T00:00:00",
+        "Orders[Region]": "WEST",
+        "[sales]": 248601302.72,
+        "[orders]": 49840
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

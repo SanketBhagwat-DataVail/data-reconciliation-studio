@@ -24,6 +24,7 @@ from recon_engine.connectors.powerbi import (
     build_count_query,
     build_grid_query,
     page_rows_limit,
+    response_from,
 )
 from recon_engine.measure_compare import MAX_GRID_ROWS, grid_sql
 from recon_engine.models import PowerBIModelSide, ReconConfig
@@ -62,7 +63,7 @@ class WarehouseTransport:
             if "REMOTE_FUNCTION_HTTP_FAILED_ERROR" in e.message:
                 return _failed_response(e.message)
             raise
-        return Response(int(row["status_code"]), row.get("text") or "")
+        return response_from(int(row["status_code"]), row.get("text") or "")
 
 
 def client(wh: Any, connection: str) -> PowerBIClient:

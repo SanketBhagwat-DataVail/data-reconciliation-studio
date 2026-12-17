@@ -358,6 +358,16 @@ Demo `pb5_sales_demo`, saved and run from the app (run 934746816010358): Sales A
 - Differences are computed in decimal: in float, 299,383,941.14 − 293,318,331.85 printed as 6,065,609.289999962.
 - Found: the PB3 definitions in the app (`pb3_*`) show no runs. The PB3 runs were started from config files and don't link to those definitions. Runs started from the app link as expected.
 
+## PB6 — hardening (2026-12-17)
+
+- **On a SQL warehouse, `http_request` doesn't raise on a non-2xx answer.** It returns a row with `status_code` `400` and `text` = `[REMOTE_FUNCTION_HTTP_FAILED_ERROR] … failed with code 400, and error message 'HTTP request failed with status: {…}' SQLSTATE: 57012`, with the JSON body's quotes escaped as `\'`. In serverless jobs the same failure raises (PB2). The app read the text as the answer, so a DAX error in the wizard surfaced as a JSON parse error. Fixed: both transports go through one `response_from(status, text)` that extracts and unescapes the body.
+- **DAX errors are now readable:** `executeQueries` puts the message in `error["pbi.error"].details[].detail.value` and wraps names in `<oii>…</oii>`. The connector now shows e.g. "The value for 'No Such Measure' cannot be determined…".
+- **Contract test:** `tests/integration/record_powerbi_responses.py` records real answers through the warehouse (groups, datasets, refreshes, a 165-row grid, its count, `INFO.VIEW.*`, an unknown-measure error) into `tests/fixtures/powerbi/`. E-mail addresses and `configuredBy` are redacted. `tests/test_powerbi_contract.py` replays them through the real parser, pickers and metadata code, so a change in the response shape fails the build. Re-record when Power BI changes its API.
+- **Audit:** `connection.use` (the wizard's workspace, model and metadata reads), `run.differences` (each page of differences or hotspots opened), and the `connections` a run or schedule uses. Checked in Lakebase on the live app.
+- **Throttling budget:** saving a schedule estimates the Power BI requests of the checks that share its connection and start in the same minute (from the last run's evidence, else 4 per model side) and warns above 120 a minute. Tested live on a paused schedule (no warning, as expected); the over-budget case is unit-tested only.
+- **Docs:** `docs/POWERBI_ADMIN.md` for the client's Power BI admin (tenant settings, workspace role, capacity, what is supported); RUNBOOK §6a Power BI rotation and §7 audit actions.
+- **Still open:** the PB4–PB5 screens haven't been clicked through in a browser (the browser tool failed to connect again).
+
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).
 

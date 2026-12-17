@@ -1,0 +1,47 @@
+{
+ "status": 200,
+ "body": {
+  "results": [
+   {
+    "tables": [
+     {
+      "rows": [
+       {
+        "[ID]": 13,
+        "[Name]": "Orders",
+        "[Model]": "a53b02cc-42f3-4259-bad0-af20b8bc30ea",
+        "[DataCategory]": "Regular",
+        "[Description]": null,
+        "[IsHidden]": false,
+        "[StorageMode]": "Import",
+        "[TableStorage]": null,
+        "[Expression]": null,
+        "[ShowAsVariationOnly]": false,
+        "[IsPrivate]": false,
+        "[CalculationGroupPrecedence]": null,
+        "[LineageTag]": null,
+        "[ExtendedProperties]": null
+       },
+       {
+        "[ID]": 16,
+        "[Name]": "Date",
+        "[Model]": "a53b02cc-42f3-4259-bad0-af20b8bc30ea",
+        "[DataCategory]": "Time",
+        "[Description]": null,
+        "[IsHidden]": false,
+        "[StorageMode]": "Import",
+        "[TableStorage]": null,
+        "[Expression]": null,
+        "[ShowAsVariationOnly]": false,
+        "[IsPrivate]": false,
+        "[CalculationGroupPrecedence]": null,
+        "[LineageTag]": null,
+        "[ExtendedProperties]": null
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

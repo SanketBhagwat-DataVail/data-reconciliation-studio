@@ -1,0 +1,28 @@
+{
+ "status": 400,
+ "body": {
+  "error": {
+   "code": "DatasetExecuteQueriesError",
+   "pbi.error": {
+    "code": "DatasetExecuteQueriesError",
+    "parameters": {},
+    "details": [
+     {
+      "code": "DetailsMessage",
+      "detail": {
+       "type": 1,
+       "value": "Query (4, 10) The value for '<oii>No Such Measure</oii>' cannot be determined. Either the column doesn't exist, or there is no current row for this column."
+      }
+     },
+     {
+      "code": "AnalysisServicesErrorCode",
+      "detail": {
+       "type": 1,
+       "value": "3241803820"
+      }
+     }
+    ]
+   }
+  }
+ }
+}

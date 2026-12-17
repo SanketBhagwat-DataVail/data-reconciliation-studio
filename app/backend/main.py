@@ -34,7 +34,7 @@ from . import checks_sql as sqlc
 from . import investigate as inv
 from . import runner_jobs as rj
 from .access import AccessCache, is_results_denied, probe_for, readable_tables
-from .runs import VersionIndex, attach, runs_query, side_label, tables_to_check
+from .runs import VersionIndex, attach, connections_of, runs_query, side_label, tables_to_check
 from .settings import APP_ROOT, Settings, load
 from .store import Store, TokenSource, make_pool
 from .warehouse import SqlError, Warehouse
@@ -775,6 +775,15 @@ def run_differences(
         inv.page_sql(ctx.s.settings.results_table("recon_mismatch"), where, limit, offset),
         {"run_id": run_id, **params},
     )
+    # Stored differences hold data values (masked or hidden as the user's grants say):
+    # who looked at which, with what filter, is recorded (PB6).
+    ctx.s.store.record(
+        ctx.user,
+        "run.differences",
+        "run",
+        str(run_id),
+        {"type": type, "column": column, "key": key, "offset": offset, "rows": len(rows)},
+    )
     total = rows[0]["total"] if rows else None
     if total is None and offset == 0:
         total = 0
@@ -848,6 +857,13 @@ def run_hotspots(
     rows = ctx.wh.query(
         inv.hotspots_sql(ctx.s.settings.results_table("recon_mismatch"), where),
         {"run_id": run_id, **params},
+    )
+    ctx.s.store.record(
+        ctx.user,
+        "run.differences",
+        "run",
+        str(run_id),
+        {"view": "hotspots", "type": type, "column": column, "rows": len(rows)},
     )
     return {"dimensions": inv.hotspot_groups(rows)}
 
@@ -939,6 +955,11 @@ def _pbi(ctx: UserCtx, connection: str, *ids: str):
         raise HTTPException(400, str(e)) from e
 
 
+def _audit_use(ctx: UserCtx, connection: str, what: str, **ids: str) -> None:
+    """Power BI reached through a connection by the app, as this user (PB6)."""
+    ctx.s.store.record(ctx.user, "connection.use", "connection", connection, {"what": what, **ids})
+
+
 def _pbi_call(fn):
     from recon_engine.connectors.powerbi import PowerBIError
 
@@ -965,6 +986,7 @@ def powerbi_workspaces(connection: str, ctx: User) -> dict:
     from . import powerbi_side as pbs
 
     c = _pbi(ctx, connection)
+    _audit_use(ctx, connection, "list workspaces")
     return {"items": _pbi_call(lambda: pbs.workspaces(c))}
 
 
@@ -973,6 +995,7 @@ def powerbi_models(connection: str, workspace_id: str, ctx: User) -> dict:
     from . import powerbi_side as pbs
 
     c = _pbi(ctx, connection, workspace_id)
+    _audit_use(ctx, connection, "list models", workspace_id=workspace_id)
     return {"items": _pbi_call(lambda: pbs.models(c, workspace_id))}
 
 
@@ -982,6 +1005,9 @@ def powerbi_model_meta(connection: str, workspace_id: str, dataset_id: str, ctx:
     from . import powerbi_side as pbs
 
     c = _pbi(ctx, connection, workspace_id, dataset_id)
+    _audit_use(
+        ctx, connection, "read model metadata", workspace_id=workspace_id, dataset_id=dataset_id
+    )
     return _pbi_call(lambda: pbs.model_meta(c, workspace_id, dataset_id).as_dict())
 
 
@@ -1261,6 +1287,7 @@ def run_now(definition_id: str, body: RunIn, ctx: User) -> dict:
             "name": d["name"],
             "version": cv["version"],
             "config_version_id": cv["config_version_id"],
+            "connections": connections_of(json.loads(cv["config_text"])),
         },
     )
     return {"run_id": run_id, "version": cv["version"]}
@@ -1374,11 +1401,60 @@ def put_schedule(definition_id: str, body: ScheduleIn, ctx: User) -> dict:
             "schedule.update" if current else "schedule.create",
             "definition",
             definition_id,
-            {k: v for k, v in s.items() if k != "definition_id"},
+            {
+                **{k: v for k, v in s.items() if k != "definition_id"},
+                "connections": connections_of(json.loads(cv["config_text"])),
+            },
         )
 
     ctx.s.store.change_schedule(definition_id, change)
-    return {"schedule": ctx.s.store.schedule_of(definition_id)}
+    schedule = ctx.s.store.schedule_of(definition_id)
+    return {"schedule": schedule, "warning": _budget_warning(ctx, definition_id)}
+
+
+def _budget_warning(ctx: UserCtx, definition_id: str) -> str | None:
+    """PB6: warn when measure checks starting together on one Power BI connection need
+    more requests than Power BI allows a minute. Advice only: errors are logged."""
+    from . import budget
+
+    try:
+        defs = {d["definition_id"]: d for d in ctx.s.store.list_definitions()}
+        schedules = ctx.s.store.schedules()
+        measured = {
+            i: d
+            for i, d in defs.items()
+            if i in schedules and budget.model_connections(d["config"])
+        }
+        if definition_id not in measured:
+            return None
+        versions = [v for v in ctx.s.store.versions() if v["definition_id"] in measured]
+        by_version = {v["config_version_id"]: v["definition_id"] for v in versions}
+        summary = ctx.s.settings.results_table("recon_run_summary")
+        rows = ctx.wh.query(
+            f"SELECT config_version_id, evidence FROM {summary}"
+            " WHERE engine = 'measure_grid' AND evidence IS NOT NULL"
+            " AND array_contains(from_json(:ids, 'array<string>'), config_version_id)"
+            " QUALIFY row_number() OVER"
+            " (PARTITION BY config_version_id ORDER BY started_at DESC) = 1",
+            {"ids": json.dumps(sorted(by_version))},
+        )
+        evidence = {by_version[r["config_version_id"]]: parse_json(r["evidence"]) for r in rows}
+        sched = {
+            i: budget.Scheduled(
+                name=d["name"],
+                cron=schedules[i]["cron"],
+                timezone=schedules[i]["timezone"],
+                paused=bool(schedules[i]["paused"]),
+                connections=budget.model_connections(d["config"]),
+                requests=budget.requests_per_run(d["config"], evidence.get(i)),
+            )
+            for i, d in measured.items()
+        }
+        this = sched.pop(definition_id)
+        return budget.budget_warning(this, list(sched.values()))
+    except Exception as e:  # noqa: BLE001 - advice only
+        log.warning("could not check the Power BI request budget: %s", e)
+        return None
 
 
 @app.delete("/api/definitions/{definition_id}/schedule")

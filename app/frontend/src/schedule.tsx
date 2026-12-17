@@ -98,12 +98,16 @@ export function SchedulePanel(props: {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Advice from the last save, e.g. too many Power BI requests at one start time (PB6).
+  const [warning, setWarning] = useState<string | null>(null);
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
+    setWarning(null);
     try {
-      await fn();
+      const r = await fn();
+      setWarning((r as { warning?: string | null } | null)?.warning ?? null);
       setEditing(false);
       props.onChange();
     } catch (e) {
@@ -174,6 +178,11 @@ export function SchedulePanel(props: {
           </dd>
         </div>
       </dl>
+      {warning && (
+        <p className="notice warn-notice" role="status">
+          {warning}
+        </p>
+      )}
       {error && (
         <p className="error-text" role="alert">
           {error}

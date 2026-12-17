@@ -267,6 +267,13 @@ Spec (as built):
 - Throttling budget for scheduled runs; documentation for the client's admin (tenant settings, workspace role, capacity).
 - **Open from PB4–PB5:** the measure wizard and the measure results page have not been clicked through in a browser yet (the browser tool was unavailable; they were checked through the API and a server-side render). Walk through both: create `pb5_sales_demo`-style check in the wizard, then open its run.
 - **Done when:** the PLAN.md §6 security checklist passes for Power BI runs, and the PB4–PB5 screens have been clicked through in a browser.
+- **Status (2026-12-17): built, deployed and checked live, except the browser walk-through.**
+  - Rotation: RUNBOOK §6a (Power BI part); admin guide `docs/POWERBI_ADMIN.md`.
+  - Audit: `connection.use` and `run.differences` events, `connections` on `run.submit` and `schedule.*`; seen in Lakebase.
+  - Contract test: `tests/test_powerbi_contract.py` on fixtures recorded with `tests/integration/record_powerbi_responses.py`.
+  - Throttling: saving a schedule warns when checks on the same connection starting in the same minute could exceed 120 requests a minute.
+  - Found and fixed: on a SQL warehouse `http_request` returns a failed call as a row instead of raising, so wizard DAX errors were misread (`spike/FINDINGS.md` PB6).
+  - PLAN.md §6 Power BI rows ✅. The browser walk-through is still open: the browser tool failed to connect again.
 
 **Docs check, 2026-12-14 (details in `spike/FINDINGS.md`):**
 - **`executeQueries` does not accept a service principal on models with RLS or SSO,** even though RLS would not filter it. PB0 must test the alternatives on an RLS model: XMLA as the service principal, or a dedicated Contributor user account.

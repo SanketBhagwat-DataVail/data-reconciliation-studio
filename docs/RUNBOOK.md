@@ -103,6 +103,12 @@ If a secret expired before it was rotated, the test says so ("The client secret 
 
 **Archiving** a connection hides it from the wizard; checks that use it keep running and its grants stay. To stop them, pause their schedules, or remove access under *Who can compare with it*.
 
+**Power BI connections** call the Power BI REST API as a Microsoft Entra service principal. The client's Power BI admin sets up the tenant and the workspaces: hand them [POWERBI_ADMIN.md](POWERBI_ADMIN.md). On our side:
+- The runner identity needs **USE CONNECTION** on the connection (step 3 above), like any other. Model checks call the API from the run with that grant.
+- Rotation is as above. The secret is checked when saved; the test then lists the workspaces the service principal can see. A new secret doesn't change workspace access: if a model disappears from the wizard, the service principal was removed from that workspace.
+- Every identity gets 120 requests a minute from Power BI; each run paces itself at 100. Saving a schedule warns when checks on the same connection start at the same minute and together could go over 120. Move one of them by a few minutes.
+- Dev: the connection is `recon_pbi`; its secret in Entra (`recon-studio-pbi`) expires **2027-03-14**. The Fabric trial capacity ends around 2027-02-12; after that the workspace needs Pro licences or an F-SKU.
+
 **SQL Server sources are always compared with DataComPy** through the connection's foreign catalog (spike S6). Known limits: `datetime2` values arrive cut to microseconds, so a difference in the 7th digit isn't seen; filters run in SQL Server with its collation (usually case-insensitive); the whole table is read through one connection, so very large tables are slow (not measured yet).
 
 ## 7. Audit
@@ -112,12 +118,15 @@ App actions are written to Lakebase `recon.audit_event`. The table is append-onl
 | Action | When |
 |---|---|
 | `definition.create`, `config_version.create` | A config is saved (wizard, edit, startup import of example configs) |
-| `run.submit`, `run.cancel` | Run now / Run again, Cancel |
+| `run.submit`, `run.cancel` | Run now / Run again, Cancel. `run.submit` lists the `connections` the check uses |
 | `run.refused`, `schedule.refused` | Validation as the user refused a run or a schedule (e.g. lost table access) |
-| `schedule.create`, `schedule.update`, `schedule.delete` | Schedule changes; moving a schedule to a new version is `schedule.update` |
-| `run.export` | CSV download, with its filters and row count |
+| `schedule.create`, `schedule.update`, `schedule.delete` | Schedule changes; moving a schedule to a new version is `schedule.update`. Create and update list the `connections` |
+| `run.export` | CSV download (differences or evidence), with its filters and row count |
+| `run.differences` | A page of differences or the dimension hotspots was opened, with its filters and row count |
+| `connection.create`, `.update`, `.test`, `.grant`, `.revoke`, `.archive`, `.restore`, `.refused` | Connection admin actions on the Connections page |
+| `connection.use` | The wizard read through a connection (Power BI workspaces, models, model metadata) |
 
-Reads are not in this log. Every read runs as the user, so Unity Catalog records them in `system.access.audit` and in the query history under the user's own identity. Scheduled runs are in the schedule job's run history.
+Table reads are not in this log. Every read runs as the user, so Unity Catalog records them in `system.access.audit` and in the query history under the user's own identity. Scheduled runs are in the schedule job's run history.
 
 ```sql
 -- in Lakebase (databricks psql --project recon-studio)

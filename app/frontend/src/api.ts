@@ -466,7 +466,7 @@ export const api = {
   cancelRun: (runId: string) =>
     post<{ run_id: string }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {}),
   putSchedule: (id: string, body: ScheduleIn) =>
-    put<{ schedule: Schedule }>(`${defPath(id)}/schedule`, body),
+    put<{ schedule: Schedule; warning?: string | null }>(`${defPath(id)}/schedule`, body),
   deleteSchedule: (id: string) => del<{ schedule: null }>(`${defPath(id)}/schedule`),
   run: (runId: string) => get<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
   hotspots: (runId: string, f: DifferenceFilter) =>

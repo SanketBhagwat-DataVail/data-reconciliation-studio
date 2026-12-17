@@ -1,0 +1,30 @@
+{
+ "status": 200,
+ "body": {
+  "@odata.context": "https://wabi-india-central-a-primary-redirect.analysis.windows.net/v1.0/myorg/groups/e7e5a1da-8c2a-4301-96f4-94342b269294/$metadata#datasets",
+  "value": [
+   {
+    "id": "a53b02cc-42f3-4259-bad0-af20b8bc30ea",
+    "name": "recon_orders_demo",
+    "webUrl": "https://app.powerbi.com/groups/e7e5a1da-8c2a-4301-96f4-94342b269294/datasets/a53b02cc-42f3-4259-bad0-af20b8bc30ea",
+    "addRowsAPIEnabled": false,
+    "configuredBy": "redacted",
+    "isRefreshable": true,
+    "isEffectiveIdentityRequired": false,
+    "isEffectiveIdentityRolesRequired": false,
+    "isOnPremGatewayRequired": false,
+    "targetStorageMode": "Abf",
+    "createdDate": "2026-12-14T16:51:02.43Z",
+    "createReportEmbedURL": "https://app.powerbi.com/reportEmbed?config=eyJjbHVzdGVyVXJsIjoiaHR0cHM6Ly9XQUJJLUlORElBLUNFTlRSQUwtQS1QUklNQVJZLXJlZGlyZWN0LmFuYWx5c2lzLndpbmRvd3MubmV0IiwiZW1iZWRGZWF0dXJlcyI6eyJ1c2FnZU1ldHJpY3NWTmV4dCI6dHJ1ZX19",
+    "qnaEmbedURL": "https://app.powerbi.com/qnaEmbed?config=eyJjbHVzdGVyVXJsIjoiaHR0cHM6Ly9XQUJJLUlORElBLUNFTlRSQUwtQS1QUklNQVJZLXJlZGlyZWN0LmFuYWx5c2lzLndpbmRvd3MubmV0IiwiZW1iZWRGZWF0dXJlcyI6eyJ1c2FnZU1ldHJpY3NWTmV4dCI6dHJ1ZX19",
+    "description": "Recon Studio sample (PB-P4): sandbox.recon_test.orders_target at Delta version 3, aggregated by Month x Region x Status.",
+    "upstreamDatasets": [],
+    "users": [],
+    "queryScaleOutSettings": {
+     "autoSyncReadOnlyReplicas": true,
+     "maxReadOnlyReplicas": 0
+    }
+   }
+  ]
+ }
+}

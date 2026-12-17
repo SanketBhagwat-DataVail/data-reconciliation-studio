@@ -54,6 +54,17 @@ def tables_to_check(config: dict) -> list[str]:
     return out
 
 
+def connections_of(config: dict) -> list[str]:
+    """The Unity Catalog connections a config reads through (for the audit log)."""
+    return sorted(
+        {
+            ref["connection"]
+            for ref in (config.get("source"), config.get("target"))
+            if ref and ref.get("connection")
+        }
+    )
+
+
 class VersionIndex:
     def __init__(self, versions: Iterable[dict]):
         self.by_id: dict[str, VersionRef] = {}

@@ -1,0 +1,72 @@
+{
+ "status": 200,
+ "body": {
+  "results": [
+   {
+    "tables": [
+     {
+      "rows": [
+       {
+        "[ID]": 29,
+        "[Name]": "Sales Amount",
+        "[Table]": "Orders",
+        "[Description]": null,
+        "[DataType]": "Currency",
+        "[Expression]": null,
+        "[FormatString]": "#,0.00",
+        "[IsHidden]": false,
+        "[State]": "Valid",
+        "[KPIID]": null,
+        "[IsSimpleMeasure]": false,
+        "[DisplayFolder]": null,
+        "[DetailRowsDefinition]": null,
+        "[DataCategory]": null,
+        "[FormatStringDefinition]": null,
+        "[LineageTag]": null,
+        "[ExtendedProperties]": null
+       },
+       {
+        "[ID]": 30,
+        "[Name]": "Order Count",
+        "[Table]": "Orders",
+        "[Description]": null,
+        "[DataType]": "Integer",
+        "[Expression]": null,
+        "[FormatString]": "#,0",
+        "[IsHidden]": false,
+        "[State]": "Valid",
+        "[KPIID]": null,
+        "[IsSimpleMeasure]": false,
+        "[DisplayFolder]": null,
+        "[DetailRowsDefinition]": null,
+        "[DataCategory]": null,
+        "[FormatStringDefinition]": null,
+        "[LineageTag]": null,
+        "[ExtendedProperties]": null
+       },
+       {
+        "[ID]": 31,
+        "[Name]": "Sales YTD",
+        "[Table]": "Orders",
+        "[Description]": null,
+        "[DataType]": "Currency",
+        "[Expression]": null,
+        "[FormatString]": "#,0.00",
+        "[IsHidden]": false,
+        "[State]": "Valid",
+        "[KPIID]": null,
+        "[IsSimpleMeasure]": false,
+        "[DisplayFolder]": null,
+        "[DetailRowsDefinition]": null,
+        "[DataCategory]": null,
+        "[FormatStringDefinition]": null,
+        "[LineageTag]": null,
+        "[ExtendedProperties]": null
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

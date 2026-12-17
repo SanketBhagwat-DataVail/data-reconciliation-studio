@@ -3,7 +3,14 @@
 import pytest
 
 from backend.access import AccessCache, is_no_access, probe_for, probe_sql, readable_tables
-from backend.runs import VersionIndex, attach, runs_query, side_label, tables_to_check
+from backend.runs import (
+    VersionIndex,
+    attach,
+    connections_of,
+    runs_query,
+    side_label,
+    tables_to_check,
+)
 
 
 class Clock:
@@ -141,3 +148,10 @@ def test_runs_query_is_parameterized_per_definition():
     assert "IN (:v0, :v1)" in sql and "IN (:h0, :h1)" in sql
     _, none = runs_query(lambda n: n, VersionIndex(VERSIONS), set())
     assert none == {}
+
+
+def test_connections_of():
+    assert connections_of(cfg()) == []
+    sql = {**cfg("sqlserver"), "source": {**cfg()["source"], "connection": "sqlsrv"}}
+    assert connections_of(sql) == ["sqlsrv"]
+    assert connections_of({"source": MODEL, "target": MODEL}) == ["Recon_PBI"]
