@@ -1016,12 +1016,6 @@ def checked_version(
     cv = ctx.s.store.config_of(definition_id, version)
     if cv is None:
         raise HTTPException(404, f"version {version} not found")
-    source = json.loads(cv["config_text"]).get("source") or {}
-    if source.get("system", "databricks") != "databricks":
-        # The runner reads Databricks tables only until SQL Server runs end to end (C5).
-        raise HTTPException(
-            422, "Comparisons from SQL Server can be set up, but not run from the app yet."
-        )
     report, _ = validate_config(ctx, json.loads(cv["config_text"]), False, definition_id)
     if not report["valid"]:
         # Recorded: a refused run can mean someone tried to use the runner's access.

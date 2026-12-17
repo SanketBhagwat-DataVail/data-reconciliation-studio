@@ -148,3 +148,37 @@ def test_threshold_type_names():
     assert threshold_type("decimal(18,2)") == "decimal"
     assert threshold_type("integer") == "int"
     assert threshold_type("timestamp") == "timestamp"
+
+
+# ---------- Lakebridge source (C5) ----------
+
+SQL_SOURCE = {
+    "system": "sqlserver",
+    "connection": "sales_sql",
+    "catalog": "sales_sql",
+    "schema": "dbo",
+    "table": "orders",
+}
+
+
+def test_lakebridge_source_databricks():
+    from recon_engine.lakebridge_spec import lakebridge_source
+
+    assert lakebridge_source(cfg()) == {
+        "dialect": "databricks",
+        "catalog": "sandbox",
+        "schema": "recon_test",
+    }
+
+
+def test_lakebridge_source_sqlserver_reads_the_database_through_the_connection():
+    from recon_engine.lakebridge_spec import lakebridge_source
+
+    assert lakebridge_source(cfg(source=SQL_SOURCE), "sales-db") == {
+        "dialect": "tsql",
+        "catalog": "sales-db",  # the SQL Server database, not the foreign catalog
+        "schema": "dbo",
+        "uc_connection_name": "sales_sql",
+    }
+    with pytest.raises(ValueError):
+        lakebridge_source(cfg(source=SQL_SOURCE))

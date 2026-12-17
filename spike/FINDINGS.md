@@ -287,9 +287,28 @@ A temporary endpoint in the dev app (removed afterwards) ran each step with the 
 1. **The connection holds the secret.** Create the connection through the UC REST API as the admin (`catalog.connections` scope), with the secret in the request body. Unity Catalog stores it, redacts it, and checks it at creation. No secret scope and no service-principal privilege are involved; rotating means updating the connection.
 2. **A secret scope written by the app.** The app's service principal gets WRITE on a dedicated scope (for example `recon-studio-connections`) and writes the secret there, and the connection references it with `secret(...)`. This works for both connection types, but WRITE includes READ, so the app's identity could read every connection secret.
 
+## S3 source side and S6 — SQL Server through a UC connection ✅ (2026-12-17)
+
+Source: the Fabric SQL stand-in, `recon_fabric_sqltest.dbo.spike_orders` (4 rows, collation `SQL_Latin1_General_CP1_CI_AS`). Target: `sandbox.recon_s6.spike_orders_target`, a Databricks copy made through the foreign catalog with seeded differences (`spike/s6_seed.sql`). Each engine ran on `recon-runner`, strict and case/space-insensitive (configs `s6_*`).
+
+| Case (SQL Server → Databricks) | DataComPy strict | DataComPy ignore case/spaces | Lakebridge strict | Lakebridge `lower(trim())` transformations |
+|---|---|---|---|---|
+| `Customer 1` → `customer 1` (case only) | mismatch | equal | mismatch | equal |
+| `customer 2 ` → `customer 2` (trailing space) | mismatch | equal | **not seen** | equal |
+| All-NULL row on both sides | equal | equal | equal | **missing on both sides** |
+| `datetime2(7)` values (3 rows) | equal | equal | **all 3 differ** | **all 3 differ** |
+| Row only in the target | found | found | found | found |
+
+- **S3 source side works**: Lakebridge 0.17 reads a SQL Server source through the UC connection with `remote_query(<connection>, database => <SQL Server database>, query => ...)` (`dialect: tsql`, `uc_connection_name`). The "catalog" it needs is the SQL Server database name, read from the foreign catalog's `database` option. No secret scope involved.
+- **Lakebridge reads `datetime2` as 7-digit text** (`2026-01-01 10:00:00.1234567`, `…11:30:00.0000000`), so every timestamp differs from Databricks' microseconds. Any table with a `datetime2` column fails on every row.
+- **Lakebridge with `lower(trim())` transformations loses NULL rows**: the all-NULL row is reported missing in the source *and* in the target.
+- Lakebridge strict ignores trailing spaces, as on Databricks sources (the "trailing spaces not compared" limit).
+- **DataComPy through the foreign catalog was right in both modes.** Limits: `datetime2(7)` arrives cut to microseconds (`.9999999` → `.999999`, truncated, not rounded), so a 7th-digit difference is invisible; filters push down and follow the source collation (S2).
+- **Decision (PLAN §8 #15, 2026-12-17): SQL Server sources always use DataComPy**; join keys are required; a pinned `lakebridge` engine is refused. Case and trailing-space options stay **off** by default, so a value whose case changed in migration is reported.
+
 ## Go/no-go status (Databricks → Databricks scope)
-**Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. Still open: SQL Server source (S3 source side, S6; S2 ✅ on a Fabric SQL stand-in). S8 is done (see above).
+**Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).
 
 ## Pending
-- S3 (SQL Server side), S6: run against the Fabric SQL stand-in (`recon_fabric_sqltest`) before the trial ends; a lasting SQL Server is still pending from the team.
+- A check on a real SQL Server (on-premises or Azure SQL, SQL logins, other collations); a lasting SQL Server is still pending from the team.
 - S9: Lakebridge support position.

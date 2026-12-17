@@ -11,7 +11,7 @@ Lakebridge's own metadata tables hold raw, unmasked values: restrict that schema
 
 from __future__ import annotations
 
-from recon_engine.lakebridge_spec import lakebridge_table_kwargs
+from recon_engine.lakebridge_spec import lakebridge_source, lakebridge_table_kwargs
 from recon_engine.models import ReconConfig
 from recon_engine.plan import ColumnPlan
 from recon_engine.runners import EngineError, EngineResult
@@ -31,6 +31,7 @@ def run(
     target_types: dict[str, str],
     meta_catalog: str,
     meta_schema: str,
+    source_database: str | None = None,
 ) -> EngineResult:
     from databricks.labs.lakebridge.config import (
         ReconcileConfig,
@@ -52,10 +53,12 @@ def run(
     from databricks.labs.lakebridge.reconcile.trigger_recon_service import TriggerReconService
     from databricks.sdk import WorkspaceClient
 
-    if config.source.system != "databricks":
-        raise EngineError("external sources are not wired yet (waiting on SQL Server, spike S2)")
-
-    kw, warnings = lakebridge_table_kwargs(config, plan, target_types)
+    external = config.source.system != "databricks"
+    try:
+        source = lakebridge_source(config, source_database)
+    except ValueError as e:
+        raise EngineError(str(e)) from e
+    kw, warnings = lakebridge_table_kwargs(config, plan, target_types, external_source=external)
     meta = f"`{meta_catalog}`.`{meta_schema}`"
     spark.sql(
         f"CREATE SCHEMA IF NOT EXISTS {meta} COMMENT 'Lakebridge metadata (raw values: restricted)'"
@@ -77,9 +80,7 @@ def run(
     )
     rc = ReconcileConfig(
         report_type="data",  # schema is checked by us (Lakebridge ignores target-only columns)
-        source=SourceConnectionConfig(
-            dialect="databricks", catalog=config.source.catalog, schema=config.source.schema_
-        ),
+        source=SourceConnectionConfig(**source),
         target=TargetConnectionConfig(catalog=config.target.catalog, schema=config.target.schema_),
         metadata_config=ReconcileMetadataConfig(
             catalog=meta_catalog, schema=meta_schema, volume=VOLUME

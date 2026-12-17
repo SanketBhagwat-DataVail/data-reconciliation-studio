@@ -58,6 +58,20 @@ def read_config_text(args) -> str:
         return f.read()
 
 
+def foreign_database(catalog: str, connection: str | None) -> str:
+    """The source system's database behind a foreign catalog, after checking the catalog
+    belongs to the connection the config names (the app checked it as the user too)."""
+    from databricks.sdk import WorkspaceClient
+
+    info = WorkspaceClient().catalogs.get(catalog)
+    if (info.connection_name or "").lower() != (connection or "").lower():
+        raise ValueError(f"{catalog} is not the catalog of the connection {connection}")
+    database = (info.options or {}).get("database")
+    if not database:
+        raise ValueError(f"{catalog} names no source database")
+    return database
+
+
 def main() -> None:
     args = parse_args()
     sys.path.insert(0, args.src_path)
@@ -102,15 +116,20 @@ def main() -> None:
     results: list[ck.CheckResult] = []
     mismatch_frames = []
     try:
-        if config.source.system != "databricks":
-            raise NotImplementedError("external sources arrive with the SQL Server spike (S2)")
+        # An external source (SQL Server) is read through its connection's foreign
+        # catalog (Lakehouse Federation); Lakebridge reads it with remote_query.
+        external = config.source.system != "databricks"
+        source_database = (
+            foreign_database(config.source.catalog, config.source.connection) if external else None
+        )
 
         src_types = ops.column_types(spark, config.source.full_name)
         tgt_types = ops.column_types(spark, config.target.full_name)
         plan = plan_columns(config, src_types, tgt_types)
         results.append(ck.schema_check(plan))
 
-        summary.source_version = ops.delta_version(spark, config.source.full_name)
+        if not external:  # a federated table has no Delta history
+            summary.source_version = ops.delta_version(spark, config.source.full_name)
         summary.target_version = ops.delta_version(spark, config.target.full_name)
 
         src = ops.load(spark, config.source.full_name, plan.source_select, config.source_filter)
@@ -158,7 +177,13 @@ def main() -> None:
                     from recon_engine.runners import lakebridge_runner
 
                     er = lakebridge_runner.run(
-                        spark, config, plan, tgt_types, args.results_catalog, args.lakebridge_schema
+                        spark,
+                        config,
+                        plan,
+                        tgt_types,
+                        args.results_catalog,
+                        args.lakebridge_schema,
+                        source_database,
                     )
                 summary.engine_ref = er.engine_ref
                 summary.detail_complete = er.detail_complete

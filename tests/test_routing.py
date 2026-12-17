@@ -45,3 +45,38 @@ def test_explicit_datacompy_without_keys_errors():
                 engine="datacompy", join_keys=[], checks={"column_compare": False, "row_hash": True}
             )
         )
+
+
+# ---------- SQL Server sources (S6, PLAN §8 #15) ----------
+
+SQL_SOURCE = {
+    "system": "sqlserver",
+    "connection": "sales_sql",
+    "catalog": "sales_sql",
+    "schema": "dbo",
+    "table": "orders",
+}
+
+
+def test_sqlserver_source_always_datacompy():
+    from recon_engine.models import ReconConfig
+    from tests.test_models import base
+
+    for extra in ({}, {"options": {"ignore_case": True}}, {"full_detail": True}):
+        d = route(ReconConfig.model_validate(base(source=SQL_SOURCE, **extra)))
+        assert d.engine.value == "datacompy"
+
+
+def test_sqlserver_source_refuses_lakebridge_and_keyless():
+    from recon_engine.models import ReconConfig
+    from tests.test_models import base
+
+    with pytest.raises(RoutingError, match="not lakebridge"):
+        route(ReconConfig.model_validate(base(source=SQL_SOURCE, engine="lakebridge")))
+    keyless = base(
+        source=SQL_SOURCE,
+        join_keys=[],
+        checks={"column_compare": False, "row_hash": True},
+    )
+    with pytest.raises(RoutingError, match="need join keys"):
+        route(ReconConfig.model_validate(keyless))

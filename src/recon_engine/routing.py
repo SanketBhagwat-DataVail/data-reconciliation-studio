@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from recon_engine.models import Engine, ReconConfig
+from recon_engine.models import Engine, ReconConfig, SourceSystem
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,18 @@ class RoutingError(ValueError):
 
 def route(config: ReconConfig) -> RoutingDecision:
     needs_insensitive = config.options.ignore_case or config.options.ignore_spaces
+
+    if config.source.system != SourceSystem.DATABRICKS:
+        # Spike S6 (2026-12-17, PLAN §8 #15): Lakebridge reads SQL Server datetime2 as
+        # 7-digit text, so every timestamp differs, and its lower(trim()) workaround
+        # reports NULL rows missing on both sides. DataComPy through the foreign catalog
+        # was right, strict and insensitive.
+        system = config.source.system.value
+        if not config.join_keys:
+            raise RoutingError(f"{system} sources need join keys: they are compared with datacompy")
+        if config.engine == Engine.LAKEBRIDGE:
+            raise RoutingError(f"{system} sources are compared with datacompy, not lakebridge")
+        return RoutingDecision(Engine.DATACOMPY, [f"{system} source: compared with datacompy"])
 
     if config.engine == Engine.DATACOMPY:
         if not config.join_keys:

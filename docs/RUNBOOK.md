@@ -84,6 +84,27 @@ No automatic retries: a failed threshold must not rerun a full comparison. Use *
 - **Secrets.** None are stored by the app: Lakebase uses OAuth tokens of the app's service principal (renewed every 40 minutes), and runs use the job identity.
 - **Removing the app.** The schedule jobs belong to the app's service principal and stay behind. Delete the `[recon-studio] schedule: *` jobs first.
 
+## 6a. Connections (SQL Server, Power BI)
+
+Connections are added, tested and shared on the app's **Connections** page, by workspace admins and members of `RECON_CONNECTION_ADMINS_GROUP`. Everything runs as that admin; the secret lives only in the Unity Catalog connection.
+
+**Before the first comparison on a new connection:**
+1. Add it and wait for the test to say *Connected*. A SQL Server failure names the layer: host name, port (firewall, IP allow-list, private link) or the database sign-in.
+2. Under *Who can compare with it*, give access to the users or groups who set up checks.
+3. Give the same access to the **runner identity** (the service principal that deploys the bundle in prod; in dev, the deploying user). Enter its application ID. Without it, runs end *Error* with a permission message even though validation passed, because the runner reads the source with its own identity.
+
+**Rotating a client secret** (or a SQL login password):
+1. Create the new secret in Microsoft Entra (app registration → Certificates & secrets) and keep the old one valid for now.
+2. In the app, open the connection, enter the new secret in the form and **Save changes**. For a service principal, Unity Catalog checks the secret when it is saved, so a wrong value is refused and the old one keeps working; a SQL login password is not checked until the test. Unity Catalog needs the secret with every change, so the form always asks for it.
+3. The test runs after the save; check it says *Connected*.
+4. Delete the old secret in Entra. Scheduled runs pick up the new secret on their next run; nothing else stores it.
+
+If a secret expired before it was rotated, the test says so ("The client secret has expired") and runs end *Error*: rotate as above.
+
+**Archiving** a connection hides it from the wizard; checks that use it keep running and its grants stay. To stop them, pause their schedules, or remove access under *Who can compare with it*.
+
+**SQL Server sources are always compared with DataComPy** through the connection's foreign catalog (spike S6). Known limits: `datetime2` values arrive cut to microseconds, so a difference in the 7th digit isn't seen; filters run in SQL Server with its collation (usually case-insensitive); the whole table is read through one connection, so very large tables are slow (not measured yet).
+
 ## 7. Audit
 
 App actions are written to Lakebase `recon.audit_event`. The table is append-only, enforced by a trigger.

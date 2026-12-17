@@ -17,16 +17,16 @@
 
 **Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
-**Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike, type registry, admin screen, connection test and access (C0–C4).
-**Next:** Phase 1b, the rest of **Connections** (C5: the first real comparison through a connection, no code per new source), with SQL Server as its first real connection and the S6 collation tests; then the rest of Phase 2a, Power BI measure checks (PB3–PB6). All of it should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
+**Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike, type registry, admin screen, connection test, access and the first SQL Server comparison through the app (C0–C5, with spikes S3 source side and S6).
+**Next:** the rest of Phase 2a, Power BI measure checks (PB3–PB6). All of it should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
 
 ## 1. Status
 
 | Area | Status |
 |---|---|
 | Phase 0 spike, Databricks → Databricks | **Go (provisional).** Both engines correct against the seeded differences at 10M rows |
-| Connections screen (Phase 1b, C0–C5) | **In progress.** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI), C2 ✅ (the screen: add, edit/rotate, archive, as the signed-in admin), C3 ✅ (test connection, with the failing layer named), C4 ✅ (who can compare, granted from the app; the wizard picks SQL Server tables through their connection). Next: C5, SQL Server end to end with S3 and S6 |
-| Phase 0 spike, SQL Server source (S2, S3 source side, S6) | **S2 ✅ (2026-12-15)** against a stand-in: a **Fabric SQL database** (`recon_test` in `recon-pb0`, Azure SQL engine, collation `SQL_Latin1_General_CP1_CI_AS`) read from serverless through a UC SQL Server connection signed in as the service principal `recon-studio-pbi`. S3 source side and S6 ⏳ next. The stand-in lives on the Fabric trial (ends about 2027-02-12) |
+| Connections screen (Phase 1b, C0–C5) | **Done (2026-12-17).** C0 ✅ (everything runs as the signed-in admin; the connection holds the secret), C1 ✅ (connection type registry for SQL Server and Power BI), C2 ✅ (the screen: add, edit/rotate, archive, as the signed-in admin), C3 ✅ (test connection, with the failing layer named), C4 ✅ (who can compare, granted from the app; the wizard picks SQL Server tables through their connection), C5 ✅ (a SQL Server comparison set up and run entirely through the app; SQL Server sources always use DataComPy) |
+| Phase 0 spike, SQL Server source (S2, S3 source side, S6) | **S2 ✅ (2026-12-15)** against a stand-in: a **Fabric SQL database** (`recon_test` in `recon-pb0`, Azure SQL engine, collation `SQL_Latin1_General_CP1_CI_AS`) read from serverless through a UC SQL Server connection signed in as the service principal `recon-studio-pbi`. **S3 source side and S6 ✅ (2026-12-17)**: Lakebridge reads SQL Server through the connection but gives false failures (every `datetime2` differs; NULL rows lost under `lower(trim())`), DataComPy is right, so SQL Server sources always use DataComPy (§8 #15). The stand-in lives on the Fabric trial (ends about 2027-02-12) |
 | Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
 | MVP M1–M7 | ✅ Built and verified in dev, **merged to `main`** with the four verdicts (pull requests up to #4). PB0–PB2 and C0–C1 are on `pb0-powerbi-spike`, not yet merged. `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
 | Power BI connector (Phase 2a, PB0–PB6) | **PB0–PB2 ✅** (spike, config contract v2, connector over a UC HTTP connection; grid query equals Spark SQL with 0 differences). **PB3–PB6 after Phase 1b** (user decision). Models **without RLS** only for now; RLS needs XMLA from serverless, unproven and set aside (§8 #16) |
@@ -136,7 +136,7 @@ Applied automatically from the user's answers in the wizard; the engine is never
 | Situation | Engine |
 |---|---|
 | External database source, sampled detail is enough, exact trailing spaces not required | Lakebridge (verdict at best "Passed with limits: trailing spaces not compared") |
-| **SQL Server source** | **Open, decided by spike S6.** SQL Server is usually case-insensitive and Lakebridge cannot ignore case, so it would report false failures. The expected outcome is DataComPy through Lakehouse Federation with `ignore_case` |
+| **SQL Server source** | **Decided by spike S6 (2026-12-17): always DataComPy** through the connection's foreign catalog, join keys required. Lakebridge reads `datetime2` as 7-digit text (every timestamp differs) and its `lower(trim())` workaround loses NULL rows. Case and trailing-space options stay off by default; the user turns them on per check |
 | Case- or space-sensitive fidelity matters | DataComPy |
 | Full exception file required | DataComPy |
 | Databricks → Databricks | Either (DataComPy for full detail) |
@@ -283,7 +283,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 - ✅ S7 DataComPy on serverless
 - ✅ S9 support position
 - ✅ S2: UC SQL Server connection (OAuth M2M, service principal) to a Fabric SQL database stand-in; `count(*)` from serverless works
-- ⏳ S3 source side / S6: SQL Server source and collation cases. First signals from S2: `datetime2(7)` arrives cut to microseconds, and a pushed-down `=` filter matches case-insensitively
+- ✅ S3 source side / S6: SQL Server source and collation cases (2026-12-17): DataComPy for SQL Server sources; `datetime2(7)` arrives cut to microseconds, and a pushed-down `=` filter matches case-insensitively
 - ✅ S8: about 1 DBU (under $0.55 list) per 10M-row comparison, either engine
 - **S10 final go/no-go:** after the SQL Server tests
 
@@ -309,7 +309,8 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 - ✅ C1 connection type registry (SQL Server, Power BI).
 - ✅ C2 admin Connections screen: add, edit and rotate (Unity Catalog requires the secret again on every edit), archive and restore, as the signed-in admin.
 - ✅ C3 test connection: runs on save and on demand; a SQL Server failure is narrowed to host name, port or database sign-in.
-- ✅ C4 access and the wizard: "can compare" granted and removed from the app; the wizard offers the connections the user can use. Next C5, SQL Server end to end.
+- ✅ C4 access and the wizard: "can compare" granted and removed from the app; the wizard offers the connections the user can use.
+- ✅ C5 SQL Server end to end: set up, validated and run through the app (DataComPy); rotation runbook in docs/RUNBOOK.md §6a.
 - **Done when** a SQL Server instance is connected, tested and compared entirely through the app (S2 is already proven by CLI; C5 repeats it through the app and runs S3/S6).
 - Slices C0–C5 in EXECUTION_PLAN §3a.
 
@@ -383,7 +384,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | 12 | Confirm file sources in Phase 2b and app/API sources in Phase 3 | Sanket | Roadmap |
 | 13 | Data that exists only inside a BI app (a `.qvw` with no QVD output) needs the tool's export or API; no solution yet | Us | BI-tool sources |
 | 14 | ~~Power BI query limits~~: measured in PB0 (2026-12-15): 100k rows, floor(1M / columns) rows, 15 MB; over a limit the answer is HTTP 200 with partial rows and a table error; 120 requests a minute | Us | — (closed) |
-| 15 | Default engine for SQL Server sources (case-insensitive collation): DataComPy through Federation, or Lakebridge with transformations? | Us, from spike S6 | SQL Server in the MVP |
+| 15 | ~~Default engine for SQL Server sources~~ **Answered 2026-12-17 (S6): always DataComPy** through the foreign catalog; ignore options off by default | Us, from spike S6 | SQL Server in the MVP |
 | 16 | Do models with RLS work through XMLA as the service principal from serverless? | Us, a separate spike before the first client model with RLS (set aside in PB0) | Power BI models with RLS |
 
 ## 9. Risks
@@ -402,7 +403,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | BI APIs differ per tool and change over time | One connector contract; each connector is isolated and tested against a fixed sample model |
 | Measure differences caused by model logic, not data | Unfiltered queries as a service principal not subject to RLS; base measures by default, exceptions agreed per measure in the pilot; query and identity recorded with each run |
 | The service principal sees all the data in the model | Least-privilege workspace role, the secret held in the UC connection (`USE CONNECTION` grants), grids stay in memory; only masked mismatch records are stored |
-| The Fabric trial ends (about 2027-02-12) before C5, S6 and PB3–PB6 are done; the SQL Server stand-in and the Power BI capacity go with it | Run S6 early in C5. Agree with the owner of the `MySQL-Team` subscription (§1) to use it; that removes the hard deadline. An F2 capacity and an Azure SQL database (proposed) can replace the trial items before it ends; move the model and test data across before about 2027-02-12 |
+| The Fabric trial ends (about 2027-02-12) before PB3–PB6 are done; the SQL Server stand-in and the Power BI capacity go with it | Run S6 early in C5. Agree with the owner of the `MySQL-Team` subscription (§1) to use it; that removes the hard deadline. An F2 capacity and an Azure SQL database (proposed) can replace the trial items before it ends; move the model and test data across before about 2027-02-12 |
 | Scope creep from "any source" | Add connectors in order of client demand; the core engine and UI stay unchanged |
 
 ## Go-to-market
