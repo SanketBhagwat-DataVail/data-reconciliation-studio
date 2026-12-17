@@ -19,20 +19,15 @@ from databricks.sdk.service.sql import (
     StatementState,
 )
 
+from .sql_error import SqlError
+
+__all__ = ["SqlError", "Warehouse", "convert"]
+
 _INT = {"BYTE", "SHORT", "INT", "LONG"}
 _FLOAT = {"FLOAT", "DOUBLE", "DECIMAL"}
 _JSON = {"ARRAY", "MAP", "STRUCT"}
 _POLL_S = 0.5
 _TIMEOUT_S = 120
-
-
-class SqlError(Exception):
-    """A statement failed. `message` is the warehouse's error text."""
-
-    def __init__(self, message: str, error_code: str | None = None):
-        super().__init__(message)
-        self.message = message
-        self.error_code = error_code
 
 
 def convert(value: str | None, type_name: str) -> Any:

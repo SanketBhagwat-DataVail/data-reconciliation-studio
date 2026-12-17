@@ -2,8 +2,8 @@
 
 import pytest
 
-from backend.access import AccessCache, is_no_access, probe_sql, readable_tables
-from backend.runs import VersionIndex, attach, runs_query, tables_to_check
+from backend.access import AccessCache, is_no_access, probe_for, probe_sql, readable_tables
+from backend.runs import VersionIndex, attach, runs_query, side_label, tables_to_check
 
 
 class Clock:
@@ -73,9 +73,40 @@ def cfg(system="databricks"):
     }
 
 
+MODEL = {
+    "kind": "powerbi_model",
+    "connection": "Recon_PBI",
+    "workspace_id": "e7e5a1da-8c2a-4301-96f4-94342b269294",
+    "dataset_id": "a53b02cc-42f3-4259-bad0-af20b8bc30ea",
+}
+
+
 def test_tables_to_check():
-    assert tables_to_check(cfg()) == ["c2.s.tgt", "c1.s.src"]
+    assert sorted(tables_to_check(cfg())) == ["c1.s.src", "c2.s.tgt"]
     assert tables_to_check(cfg("sqlserver")) == ["c2.s.tgt"]
+
+
+def test_model_sides_need_their_connection():
+    # Fail closed: a model-only definition still needs something the user must hold.
+    both = {"source": MODEL, "target": MODEL}
+    assert tables_to_check(both) == ["connection:recon_pbi", "connection:recon_pbi"]
+    mixed = {"source": cfg()["source"], "target": MODEL}
+    assert tables_to_check(mixed) == ["c1.s.src", "connection:recon_pbi"]
+
+
+def test_probe_for_connections():
+    sql = probe_for("connection:recon_pbi")
+    assert "http_request(conn => 'recon_pbi'" in sql and "'/groups'" in sql
+    assert probe_for("a.b.c") == probe_sql("a.b.c")
+    with pytest.raises(ValueError):
+        probe_for("connection:x'); DROP")
+
+
+def test_side_label():
+    assert side_label(cfg()["source"]) == "C1.s.src"
+    assert side_label(MODEL) == "Power BI: a53b02cc-42f3-4259-bad0-af20b8bc30ea"
+    named = {**MODEL, "workspace_name": "recon-pb0", "dataset_name": "Orders demo"}
+    assert side_label(named) == "Power BI: recon-pb0 / Orders demo"
 
 
 VERSIONS = [

@@ -18,6 +18,7 @@ from typing import Any
 from recon_engine import checks as ck
 from recon_engine.connectors.base import connector_for, grain_for
 from recon_engine.measure_compare import (
+    MAX_GRID_ROWS,
     GridResult,
     MeasureSpec,
     compare_grids,
@@ -29,8 +30,6 @@ from recon_engine.measure_compare import (
 from recon_engine.models import PowerBIModelSide, ReconConfig
 
 ENGINE = "measure_grid"
-# A grid larger than this is not a measure grid any more; ask for a coarser grain.
-MAX_GRID_ROWS = 2_000_000
 
 
 class CouldNotCompare(Exception):

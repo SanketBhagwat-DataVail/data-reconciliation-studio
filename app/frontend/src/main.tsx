@@ -24,7 +24,7 @@ function useHashPath(): string {
 function Route({ path: full }: { path: string }) {
   const [path, query = ""] = full.split("?");
   const params = new URLSearchParams(query);
-  if (path === "/new") return <WizardPage />;
+  if (path === "/new") return <WizardPage key={params.get("kind") ?? ""} kind={params.get("kind")} />;
   if (path === "/connections") return <ConnectionsPage />;
   if (path === "/connections/new") return <ConnectionFormPage />;
   const c = path.match(/^\/connections\/([^/]+)$/);

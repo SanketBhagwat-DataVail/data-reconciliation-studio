@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -32,8 +33,8 @@ from recon_engine.governance import HIDDEN
 from . import checks_sql as sqlc
 from . import investigate as inv
 from . import runner_jobs as rj
-from .access import AccessCache, is_results_denied, probe_sql, readable_tables
-from .runs import VersionIndex, attach, runs_query, tables_to_check
+from .access import AccessCache, is_results_denied, probe_for, readable_tables
+from .runs import VersionIndex, attach, runs_query, side_label, tables_to_check
 from .settings import APP_ROOT, Settings, load
 from .store import Store, TokenSource, make_pool
 from .warehouse import SqlError, Warehouse
@@ -213,7 +214,7 @@ def visible(ctx: UserCtx, warnings: list[str]) -> list[dict]:
     defs = ctx.s.store.list_definitions()
     tables = {t for d in defs for t in tables_to_check(d["config"])}
     ok = readable_tables(
-        ctx.user, tables, lambda t: ctx.wh.query(probe_sql(t)), ctx.s.access, warnings
+        ctx.user, tables, lambda t: ctx.wh.query(probe_for(t)), ctx.s.access, warnings
     )
     return [d for d in defs if set(tables_to_check(d["config"])) <= ok]
 
@@ -228,6 +229,10 @@ def load_runs(ctx: UserCtx, defs: list[dict]) -> tuple[VersionIndex, list[dict]]
     return index, [r for r in runs if r["definition_id"] in ids]
 
 
+def _system(ref: dict) -> str:
+    return "powerbi" if ref.get("kind") == "powerbi_model" else ref.get("system", "databricks")
+
+
 def definition_out(d: dict) -> dict:
     c = d["config"]
     return {
@@ -239,10 +244,12 @@ def definition_out(d: dict) -> dict:
         "version": d["version"],
         "version_created_at": d["version_created_at"].isoformat(),
         "config_version_id": d["config_version_id"],
-        "source_table": ".".join(c["source"][k] for k in ("catalog", "schema", "table")),
-        "source_system": c["source"].get("system", "databricks"),
-        "target_table": ".".join(c["target"][k] for k in ("catalog", "schema", "table")),
-        "engine": c.get("engine", "auto"),
+        "source_table": side_label(c["source"]),
+        "source_system": _system(c["source"]),
+        "target_table": side_label(c["target"]),
+        "target_system": _system(c["target"]),
+        "kind": "measure" if c.get("measure_check") else "rows",
+        "engine": "measure_grid" if c.get("measure_check") else c.get("engine", "auto"),
         "join_keys": c.get("join_keys", []),
     }
 
@@ -844,6 +851,72 @@ def uc_tables(catalog: str, schema: str, ctx: User) -> dict:
     return {"items": _bad_ident(lambda: sqlc.list_tables(ctx.wh, catalog, schema))}
 
 
+# ---------- Power BI model sides (PB4) ----------
+
+_GUID = re.compile(r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
+
+
+def _pbi(ctx: UserCtx, connection: str, *ids: str):
+    """A Power BI client on a managed, active Power BI connection, as the user."""
+    from . import powerbi_side as pbs
+
+    if any(not _GUID.match(i) for i in ids):
+        raise HTTPException(400, "not a Power BI id")
+    m = ctx.s.store.connection_meta().get(connection) or {}
+    if m.get("type") != pbs.POWERBI_TYPE or m.get("archived_at"):
+        raise HTTPException(404, f"No active Power BI connection named {connection}")
+    try:
+        return pbs.client(ctx.wh, connection)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+def _pbi_call(fn):
+    from recon_engine.connectors.powerbi import PowerBIError
+
+    from . import powerbi_side as pbs
+
+    try:
+        return fn()
+    except (PowerBIError, SqlError, KeyError, IndexError) as e:
+        msg = pbs.plain_error(e)
+        raise HTTPException(403 if "can't use this connection" in msg else 502, msg) from e
+
+
+@app.get("/api/powerbi/connections")
+def powerbi_connections(ctx: User) -> dict:
+    """Power BI connections for the wizard. Using one still needs USE CONNECTION."""
+    from . import powerbi_side as pbs
+
+    infos = [c.as_dict() for c in ctx.wh.client.connections.list()]
+    return {"items": pbs.powerbi_connections(infos, ctx.s.store.connection_meta())}
+
+
+@app.get("/api/powerbi/{connection}/workspaces")
+def powerbi_workspaces(connection: str, ctx: User) -> dict:
+    from . import powerbi_side as pbs
+
+    c = _pbi(ctx, connection)
+    return {"items": _pbi_call(lambda: pbs.workspaces(c))}
+
+
+@app.get("/api/powerbi/{connection}/workspaces/{workspace_id}/models")
+def powerbi_models(connection: str, workspace_id: str, ctx: User) -> dict:
+    from . import powerbi_side as pbs
+
+    c = _pbi(ctx, connection, workspace_id)
+    return {"items": _pbi_call(lambda: pbs.models(c, workspace_id))}
+
+
+@app.get("/api/powerbi/{connection}/workspaces/{workspace_id}/models/{dataset_id}/meta")
+def powerbi_model_meta(connection: str, workspace_id: str, dataset_id: str, ctx: User) -> dict:
+    """Tables, columns and measures of a model, read through INFO.VIEW functions."""
+    from . import powerbi_side as pbs
+
+    c = _pbi(ctx, connection, workspace_id, dataset_id)
+    return _pbi_call(lambda: pbs.model_meta(c, workspace_id, dataset_id).as_dict())
+
+
 def _bad_ident(fn):
     try:
         return fn()
@@ -858,6 +931,12 @@ def _describe(ctx: UserCtx, full_name: str) -> dict[str, str]:
         raise HTTPException(404, f"{full_name} doesn't exist or you can't read it") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/uc/columns")
+def uc_columns(table: str, ctx: User) -> dict:
+    """Columns and types of one table, as the user (the measure wizard's table side)."""
+    return {"items": [{"name": k, "type": v} for k, v in _describe(ctx, table).items()]}
 
 
 class SuggestIn(BaseModel):
@@ -901,10 +980,6 @@ def validate_config(
     """All checks for one config, as the user. Returns (report, ReconConfig or None)."""
     config, issues = parse_config(data)
     routing = None
-    if config is not None and config.measure_check is not None:
-        # Until the wizard handles them (PB4), nothing downstream reads such a config.
-        issues.append(Issue("error", "Measure checks can't be set up in the app yet.", None))
-        config = None
     if config is not None:
         existing = ctx.s.store.definition_id_by_name(config.name)
         if definition_id is None and existing:
@@ -916,6 +991,9 @@ def validate_config(
                 Issue("error", "The name of an existing reconciliation can't change.", "name")
             )
 
+    if config is not None and config.measure_check is not None:
+        routing = _measure_issues(ctx, config, issues)
+    elif config is not None:
         from .connection_access import source_catalog_issue
 
         types: dict[str, dict[str, str]] = {}
@@ -954,6 +1032,45 @@ def validate_config(
         "config": json.loads(config.to_json()) if config is not None else None,
     }
     return report, config
+
+
+def _measure_issues(ctx: UserCtx, config, issues: list) -> dict | None:
+    """A measure check (PB4): each Databricks table is readable and computes its grid;
+    each Power BI model is reachable through its connection as this user, has the named
+    columns and measures, answers a one-row preview, and its grid fits the limits."""
+    from recon_engine.models import PowerBIModelSide
+
+    from . import powerbi_side as pbs
+    from .connection_access import source_catalog_issue
+
+    catalogs = {c["name"].lower(): c for c in _user_catalogs(ctx)}
+    meta = ctx.s.store.connection_meta()
+    metas: dict = {}
+    ok = True
+    for side in ("source", "target"):
+        ref = getattr(config, side)
+        if isinstance(ref, PowerBIModelSide):
+            more, metas[side] = pbs.model_issues(ctx.wh, config, side, meta)
+            issues += more
+            ok = ok and not has_errors(more)
+            continue
+        if why := source_catalog_issue("databricks", ref.catalog, None, catalogs):
+            issues.append(Issue("error", why, side))
+            ok = False
+            continue
+        try:
+            sqlc.describe(ctx.wh, ref.full_name)
+        except sqlc.TableUnreadable:
+            why = f"{ref.full_name} doesn't exist or you can't read it."
+            issues.append(Issue("error", why, side))
+            ok = False
+            continue
+        more = pbs.table_issues(ctx.wh, config, side)
+        issues += more
+        ok = ok and not has_errors(more)
+    if ok:
+        issues += pbs.time_issues(config, metas)
+    return pbs.ROUTING
 
 
 @app.post("/api/wizard/validate")

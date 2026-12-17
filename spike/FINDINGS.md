@@ -324,6 +324,23 @@ Source: the Fabric SQL stand-in, `recon_fabric_sqltest.dbo.spike_orders` (4 rows
 - Evidence per run: the job identity, the model's service principal (client ID from the connection), the DAX and SQL, the model refresh, the Delta versions, row counts and times.
 - Found while testing: four runs starting together raced to add the new `evidence` column (`DELTA_METADATA_CHANGED`); adding columns now retries.
 
+## PB4 — measure checks in the wizard (2026-12-17)
+
+Tested through the app's API as the signed-in user (the browser tool wasn't available, so the screens are type-checked but not yet clicked through).
+
+| Step | Result |
+|---|---|
+| Pickers | `recon_pbi` → workspace `recon-pb0` → model `recon_orders_demo`; tables `Date`, `Orders` with their columns; measures `Order Count`, `Sales Amount`, `Sales YTD` (marked "year to date") |
+| Validate `pb3_gold_vs_model`, `pb3_model_vs_model` | Valid; "The model returns 165 rows at this grain" |
+| Validate `pb3_ytd_vs_base` | Valid with a warning: one side looks like a year-to-date calculation |
+| A misspelt table column (`amout`) and model column (`Regoin`) | Both refused, each named (`UNRESOLVED_COLUMN` from the warehouse; "The model has no column Orders[Regoin]") |
+| Save `pb4_gold_vs_model` through the app, then Run now | Saved as v1; the run **Passed**: 0 differences on both measures |
+| Save it again unchanged | "No changes" (same content hash) |
+
+- `INFO.VIEW.TABLES/COLUMNS/MEASURES()` work through `executeQueries` from the warehouse, but **`Expression` is null for the service principal**, so time intelligence is recognised from measure names unless a model shows its DAX.
+- The app's Power BI calls use the same `http_request` through the user's warehouse session, so `USE CONNECTION` is checked for the user, not the app.
+- A model side's visibility check is one `GET /groups?$top=1` through its connection per user, cached like table probes.
+
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).
 

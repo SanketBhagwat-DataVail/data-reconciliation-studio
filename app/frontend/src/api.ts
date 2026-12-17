@@ -57,8 +57,42 @@ export interface Definition {
   source_table: string;
   source_system: string;
   target_table: string;
+  target_system: string;
+  /** "measure": a measure check (Power BI); "rows": two tables row by row. */
+  kind: "rows" | "measure";
   engine: string;
   join_keys: string[];
+}
+
+export interface PowerBIConnection {
+  connection: string;
+  comment: string;
+}
+
+export interface NamedId {
+  id: string;
+  name: string;
+}
+
+export interface ModelColumn {
+  name: string;
+  type: string | null;
+  hidden: boolean;
+}
+
+export interface ModelMeasure {
+  name: string;
+  table: string | null;
+  type: string | null;
+  hidden: boolean;
+  format: string | null;
+  /** e.g. "year to date", from the DAX or the name; null for a plain measure. */
+  time_intelligence: string | null;
+}
+
+export interface ModelMeta {
+  tables: { name: string; hidden: boolean; columns: ModelColumn[] }[];
+  measures: ModelMeasure[];
 }
 
 export interface DefinitionListItem extends Definition {
@@ -385,6 +419,22 @@ export const api = {
   differences: (runId: string, f: DifferenceFilter, offset: number, limit: number) =>
     get<{ rows: DifferenceRow[]; total: number | null; offset: number; limit: number }>(
       `/api/runs/${encodeURIComponent(runId)}/differences${differencesQuery(f, { offset, limit })}`,
+    ),
+  powerbiConnections: () => get<{ items: PowerBIConnection[] }>("/api/powerbi/connections"),
+  powerbiWorkspaces: (conn: string) =>
+    get<{ items: NamedId[] }>(`/api/powerbi/${encodeURIComponent(conn)}/workspaces`),
+  powerbiModels: (conn: string, ws: string) =>
+    get<{ items: NamedId[] }>(
+      `/api/powerbi/${encodeURIComponent(conn)}/workspaces/${encodeURIComponent(ws)}/models`,
+    ),
+  powerbiMeta: (conn: string, ws: string, ds: string) =>
+    get<ModelMeta>(
+      `/api/powerbi/${encodeURIComponent(conn)}/workspaces/${encodeURIComponent(ws)}` +
+        `/models/${encodeURIComponent(ds)}/meta`,
+    ),
+  columns: (table: string) =>
+    get<{ items: { name: string; type: string }[] }>(
+      `/api/uc/columns?table=${encodeURIComponent(table)}`,
     ),
   catalogs: () => get<{ items: string[] }>("/api/uc/catalogs"),
   schemas: (catalog: string) =>

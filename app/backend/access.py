@@ -1,6 +1,7 @@
 """Which compared tables can the signed-in user read?
 
-A definition (and its runs) is shown only when the user can SELECT both of its tables.
+A definition (and its runs) is shown only when the user can SELECT both of its tables,
+and use the connection of each Power BI side.
 We test the real privilege with a zero-row query as the user, because metadata APIs
 also answer for BROWSE-only users, who must not see result values.
 
@@ -36,6 +37,27 @@ def quote_table(full_name: str) -> str:
 
 def probe_sql(full_name: str) -> str:
     return f"SELECT 1 FROM {quote_table(full_name)} WHERE 1 = 0"
+
+
+CONNECTION_PREFIX = "connection:"
+
+
+def connection_probe_sql(connection: str) -> str:
+    """One cheap Power BI call through the connection: Unity Catalog refuses it unless
+    the user holds USE CONNECTION, and it fails if the service principal lost access."""
+    if not _IDENT.match(connection):
+        raise ValueError(f"not a connection name: {connection!r}")
+    return (
+        f"SELECT http_request(conn => '{connection}', method => 'GET', path => '/groups',"
+        " params => map('$top', '1')).status_code AS s"
+    )
+
+
+def probe_for(name: str) -> str:
+    """The probe for an entry of `tables_to_check`: a table, or `connection:<name>`."""
+    if name.startswith(CONNECTION_PREFIX):
+        return connection_probe_sql(name.removeprefix(CONNECTION_PREFIX))
+    return probe_sql(name)
 
 
 def is_no_access(message: str) -> bool:

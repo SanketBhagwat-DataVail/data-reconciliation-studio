@@ -29,6 +29,8 @@ from typing import Any
 
 MEASURE_MISMATCH = "measure_mismatch"
 UNMATCHED_IN_MODEL = "unmatched_in_model"
+# A grid larger than this is not a measure grid any more; ask for a coarser grain.
+MAX_GRID_ROWS = 2_000_000
 # Equal within float noise: grids arrive as doubles from JSON or from a decimal cast.
 _NOISE_REL, _NOISE_ABS = 1e-12, 1e-9
 

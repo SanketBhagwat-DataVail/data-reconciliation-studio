@@ -138,6 +138,9 @@ class PowerBIModelSide(_Strict):
     connection: Identifier
     workspace_id: str
     dataset_id: str
+    # Names as picked in the wizard, for display only: the ids decide what is read.
+    workspace_name: str | None = Field(default=None, max_length=256)
+    dataset_name: str | None = Field(default=None, max_length=256)
 
     @field_validator("connection")
     @classmethod

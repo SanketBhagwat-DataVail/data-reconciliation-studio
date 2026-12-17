@@ -223,10 +223,17 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
           <dt>Target</dt>
           <dd className="mono">{d.target_table}</dd>
         </div>
-        <div>
-          <dt>Join keys</dt>
-          <dd className="mono">{d.join_keys.join(", ") || "none"}</dd>
-        </div>
+        {d.kind === "measure" ? (
+          <div>
+            <dt>Check</dt>
+            <dd>Measure check (consumption layer)</dd>
+          </div>
+        ) : (
+          <div>
+            <dt>Join keys</dt>
+            <dd className="mono">{d.join_keys.join(", ") || "none"}</dd>
+          </div>
+        )}
         <div>
           <dt>Engine</dt>
           <dd>{d.engine}</dd>

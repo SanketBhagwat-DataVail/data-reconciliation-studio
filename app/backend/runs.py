@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
+from .access import CONNECTION_PREFIX
+
 MAX_RUNS = 500
 
 
@@ -23,16 +25,33 @@ def table_name(ref: dict) -> str:
     return f"{ref['catalog']}.{ref['schema']}.{ref['table']}".lower()
 
 
+def is_model(ref: dict) -> bool:
+    return ref.get("kind") == "powerbi_model"
+
+
+def side_label(ref: dict) -> str:
+    """How a side is shown: a table's full name, or a Power BI model by its name."""
+    if is_model(ref):
+        names = [ref.get("workspace_name"), ref.get("dataset_name") or ref["dataset_id"]]
+        return "Power BI: " + " / ".join(n for n in names if n)
+    return f"{ref['catalog']}.{ref['schema']}.{ref['table']}"
+
+
 def tables_to_check(config: dict) -> list[str]:
-    """Tables the user must be able to read to see this definition.
+    """What the user must be able to read to see this definition: its Databricks
+    tables, and `connection:<name>` for each Power BI side (USE CONNECTION).
 
     External sources (e.g. SQL Server) are read through a UC connection; the grant
-    check for those comes with run submission (M5), so only the target is probed here.
+    check for those comes with run submission (M5), so they aren't probed here.
     """
-    tables = [table_name(config["target"])]
-    if config["source"].get("system", "databricks") == "databricks":
-        tables.append(table_name(config["source"]))
-    return tables
+    out = []
+    for side in ("source", "target"):
+        ref = config[side]
+        if is_model(ref):
+            out.append(CONNECTION_PREFIX + ref["connection"].lower())
+        elif ref.get("system", "databricks") == "databricks":
+            out.append(table_name(ref))
+    return out
 
 
 class VersionIndex:

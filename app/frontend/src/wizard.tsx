@@ -12,12 +12,13 @@ import {
   type Form,
   type TableSel,
 } from "./form";
+import { MeasureWizard } from "./measure";
 import { ErrorState, Link, Loading, num, useLoad } from "./ui";
 
 const STEPS = ["Tables", "Columns and keys", "Checks", "Review and save"];
 const NUMERIC = /^(tinyint|smallint|int|integer|bigint|decimal|numeric|float|double|real)/i;
 
-export function WizardPage({ definitionId }: { definitionId?: string }) {
+function RowWizard({ definitionId }: { definitionId?: string }) {
   const editing = Boolean(definitionId);
   const [form, setForm] = useState<Form>(emptyForm);
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
@@ -180,9 +181,54 @@ export function WizardPage({ definitionId }: { definitionId?: string }) {
   );
 }
 
+/** New reconciliation: choose what kind first. Edit: the kind of the saved config. */
+export function WizardPage({ definitionId, kind }: { definitionId?: string; kind?: string | null }) {
+  const [def] = useLoad(
+    () => (definitionId ? api.definition(definitionId) : Promise.resolve(null)),
+    [definitionId],
+  );
+  if (definitionId) {
+    if (def.state === "loading") return <Loading label="Loading the current version" />;
+    if (def.state === "error") return <ErrorState message={def.message} />;
+    const config = def.data?.definition.config;
+    if (config?.measure_check) return <MeasureWizard definitionId={definitionId} config={config} />;
+    return <RowWizard definitionId={definitionId} />;
+  }
+  if (kind === "rows") return <RowWizard />;
+  if (kind === "measure") return <MeasureWizard />;
+  return (
+    <>
+      <nav className="crumbs">
+        <Link to="/">Reconciliations</Link> / New
+      </nav>
+      <header className="page-head">
+        <h1>New reconciliation</h1>
+        <p className="sub">What do you want to compare?</p>
+      </header>
+      <div className="two">
+        <a className="panel choice" href="#/new?kind=rows">
+          <h2>Rows of two tables</h2>
+          <p className="hint">
+            A migrated table against its source, row by row and column by column: missing rows,
+            changed values, counts and totals.
+          </p>
+        </a>
+        <a className="panel choice" href="#/new?kind=measure">
+          <h2>Measure check (consumption layer)</h2>
+          <p className="hint">
+            A Power BI semantic model's measures against Databricks, or against another model, at a
+            grain such as month × region. Measure checks complement row checks: they catch
+            differences in what the reports show.
+          </p>
+        </a>
+      </div>
+    </>
+  );
+}
+
 // ---------- step 1: tables ----------
 
-function TablePicker(props: {
+export function TablePicker(props: {
   label: string;
   help: string;
   value: TableSel;
@@ -263,7 +309,7 @@ function TablePicker(props: {
   );
 }
 
-function Select(props: {
+export function Select(props: {
   label: string;
   value: string;
   options: string[];
