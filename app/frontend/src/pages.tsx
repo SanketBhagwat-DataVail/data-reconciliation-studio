@@ -2,13 +2,20 @@ import { useState } from "react";
 import { api, type Issue, type RunRow, type VersionRow } from "./api";
 import { SchedulePanel, apiErrorIssues } from "./schedule";
 import {
+  Breakable,
+  Button,
+  ButtonLink,
+  Card,
   Empty,
   ErrorState,
   Link,
-  Loading,
+  Notice,
   PageHeader,
+  Skeleton,
   StatusBadge,
+  Table,
   Warnings,
+  ago,
   duration,
   num,
   useInterval,
@@ -43,11 +50,10 @@ export function useRunNow(definitionId: string, onStarted: (runId: string) => vo
 export function RunError({ error }: { error: { message: string; issues: Issue[] | null } | null }) {
   if (!error) return null;
   return (
-    <div className="state state-error" role="alert">
-      <strong>The run was not started.</strong>
-      <span>{error.message}</span>
+    <Notice tone="error" title="The run was not started">
+      {error.message}
       {error.issues && <IssueList issues={error.issues} />}
-    </div>
+    </Notice>
   );
 }
 
@@ -73,17 +79,32 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
   });
   const active = load.state === "ready" && load.data.runs.some((r) => r.active);
   useInterval(() => refresh(false), POLL_MS, active);
-  if (load.state === "loading") return <Loading />;
+  if (load.state === "loading")
+    return (
+      <>
+        <PageHeader crumbs={[{ label: "Reconciliations", to: "/" }, { label: "…" }]} title="Reconciliation" />
+        <Card>
+          <Skeleton lines={3} />
+        </Card>
+        <Card>
+          <Skeleton lines={6} />
+        </Card>
+      </>
+    );
   if (load.state === "error")
     return load.status === 404 ? (
-      <Empty title="Reconciliation not found">
-        It doesn't exist, or you can't read the tables it compares.{" "}
-        <Link to="/">Back to the list</Link>
+      <Empty title="Reconciliation not found" action={<Link to="/">Back to the list</Link>}>
+        It doesn't exist, or you can't read the tables it compares.
       </Empty>
     ) : (
       <ErrorState message={load.message} status={load.status} retry={retry} />
     );
   const { definition: d, versions, runs, schedule, can_run, warnings } = load.data;
+  const runButton = (
+    <Button variant="primary" disabled={run.busy} onClick={() => run.start()}>
+      {run.busy ? "Checking…" : "Run now"}
+    </Button>
+  );
   return (
     <>
       <PageHeader
@@ -92,58 +113,50 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
         description={d.description || undefined}
         actions={
           <>
-            {can_run && (
-              <button className="btn primary" disabled={run.busy} onClick={() => run.start()}>
-                {run.busy ? "Checking…" : "Run now"}
-              </button>
-            )}
-            <a className="btn" href={`#/definitions/${d.definition_id}/edit`}>
-              Edit configuration
-            </a>
+            <ButtonLink href={`#/definitions/${d.definition_id}/edit`}>Edit configuration</ButtonLink>
+            {can_run && runButton}
           </>
         }
       />
       <RunError error={run.error} />
       {started && (
-        <p className="notice" role="status">
-          Run {started} started with v{d.version}. Its status updates below.
-        </p>
+        <Notice tone="success" title={`Run started with version ${d.version}`}>
+          Its status updates in the run history below. Run {started}.
+        </Notice>
       )}
-      {notice && <p className="notice warn-notice">{notice}</p>}
-      {savedVersion !== undefined && (
-        <p className="notice" role="status">
-          {savedVersion > 0
-            ? `Saved as version ${savedVersion}.`
-            : "No changes: the configuration is the same as the current version."}
-        </p>
-      )}
+      {notice && <Notice tone="warning">{notice}</Notice>}
+      {savedVersion !== undefined &&
+        (savedVersion > 0 ? (
+          <Notice tone="success">Saved as version {savedVersion}.</Notice>
+        ) : (
+          <Notice>No changes: the configuration is the same as the current version.</Notice>
+        ))}
       <Warnings items={warnings} />
       <dl className="facts">
         <div>
           <dt>Source</dt>
-          <dd className="mono">{d.source_table}</dd>
+          <dd className="mono">
+            <Breakable text={d.source_table} />
+          </dd>
         </div>
         <div>
           <dt>Target</dt>
-          <dd className="mono">{d.target_table}</dd>
+          <dd className="mono">
+            <Breakable text={d.target_table} />
+          </dd>
         </div>
-        {d.kind === "measure" ? (
-          <div>
-            <dt>Check</dt>
-            <dd>Measure check (consumption layer)</dd>
-          </div>
-        ) : (
+        <div>
+          <dt>Kind of check</dt>
+          <dd>{d.kind === "measure" ? "Measure check · consumption layer" : "Row check"}</dd>
+        </div>
+        {d.kind !== "measure" && (
           <div>
             <dt>Join keys</dt>
             <dd className="mono">{d.join_keys.join(", ") || "none"}</dd>
           </div>
         )}
         <div>
-          <dt>Engine</dt>
-          <dd>{d.engine}</dd>
-        </div>
-        <div>
-          <dt>Config version</dt>
+          <dt>Current version</dt>
           <dd>
             v{d.version} · {when(d.version_created_at)}
           </dd>
@@ -151,117 +164,143 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
       </dl>
 
       {can_run && (
-        <>
-          <h2>Schedule</h2>
-          <SchedulePanel
-            definitionId={d.definition_id}
-            schedule={schedule}
-            latestVersion={d.version}
-            user={me}
-            onChange={() => refresh()}
-          />
-        </>
+        <SchedulePanel
+          definitionId={d.definition_id}
+          schedule={schedule}
+          latestVersion={d.version}
+          user={me}
+          onChange={() => refresh()}
+        />
       )}
 
       <h2>Run history</h2>
       {runs.length === 0 ? (
-        <Empty title="No runs yet" />
+        <Empty title="No runs yet" action={can_run && runButton}>
+          {can_run
+            ? "Run the check now, or set a schedule above."
+            : "Nobody has run this check yet, and you can't run it yourself."}
+        </Empty>
       ) : (
-        <table className="grid">
+        <Table page>
           <thead>
             <tr>
               <th>Started</th>
               <th>Result</th>
-              <th>Checks</th>
-              <th>Engine</th>
               <th className="num">Source rows</th>
               <th className="num">Target rows</th>
               <th>Duration</th>
               <th>Version</th>
               <th>Started by</th>
-              <th></th>
+              {active && (
+                <th>
+                  <span className="sr-only">Cancel</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
             {runs.map((r) => (
               <tr key={r.run_id}>
-                <td>
+                <td className="ran nowrap">
                   {r.has_results ? (
                     <Link to={`/runs/${r.run_id}`}>{when(r.started_at)}</Link>
                   ) : (
                     when(r.started_at)
                   )}
+                  <div className="hint">{ago(r.started_at)}</div>
                 </td>
                 <td>
                   <StatusBadge status={r.status} />
+                  {!!r.checks_failed && (
+                    <div className="hint">
+                      {r.checks_failed} of {r.checks_total} checks failed
+                    </div>
+                  )}
                   {!r.has_results && r.error_message && (
-                    <div className="hint">{r.error_message}</div>
+                    <div className="hint clamp" title={r.error_message}>
+                      {r.error_message}
+                    </div>
                   )}
                 </td>
-                <td>{r.checks_total ? `${r.checks_total - (r.checks_failed ?? 0)} / ${r.checks_total} pass` : "—"}</td>
-                <td>{r.engine ?? "—"}</td>
                 <td className="num">{num(r.source_rows)}</td>
                 <td className="num">{num(r.target_rows)}</td>
-                <td>{r.active ? "…" : duration(r.started_at, r.ended_at)}</td>
+                <td className="tabular">{r.active ? "…" : duration(r.started_at, r.ended_at)}</td>
                 <td>{r.version ? `v${r.version}` : "—"}</td>
-                <td className="small">{startedBy(r)}</td>
-                <td>{r.active && <CancelButton runId={r.run_id} onDone={() => refresh()} />}</td>
+                <td className="small wrap-any">{startedBy(r)}</td>
+                {active && (
+                  <td className="row-action">
+                    {r.active && <CancelButton runId={r.run_id} onDone={() => refresh()} />}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
-      <Versions versions={versions} />
+      <Versions versions={versions} current={d.version} />
     </>
   );
 }
 
 export function CancelButton({ runId, onDone }: { runId: string; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   return (
-    <button
-      className="btn small"
-      disabled={busy}
-      onClick={async () => {
-        if (!window.confirm(`Cancel run ${runId}?`)) return;
-        setBusy(true);
-        try {
-          await api.cancelRun(runId);
-        } catch (e) {
-          window.alert(e instanceof Error ? e.message : String(e));
-        } finally {
-          setBusy(false);
-          onDone();
-        }
-      }}
-    >
-      {busy ? "Cancelling…" : "Cancel"}
-    </button>
+    <>
+      <Button
+        size="small"
+        disabled={busy}
+        aria-label={`Cancel run ${runId}`}
+        onClick={async () => {
+          if (!window.confirm(`Cancel run ${runId}?`)) return;
+          setBusy(true);
+          setError(null);
+          try {
+            await api.cancelRun(runId);
+          } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+          } finally {
+            setBusy(false);
+            onDone();
+          }
+        }}
+      >
+        {busy ? "Cancelling…" : "Cancel"}
+      </Button>
+      {error && (
+        <div className="error-text small" role="alert">
+          {error}
+        </div>
+      )}
+    </>
   );
 }
 
-function Versions({ versions }: { versions: VersionRow[] }) {
+function Versions({ versions, current }: { versions: VersionRow[]; current: number }) {
   return (
     <>
       <h2>Versions</h2>
-      <table className="grid narrow">
+      <Table page>
         <thead>
           <tr>
             <th>Version</th>
             <th>Saved</th>
-            <th>By</th>
+            <th>Saved by</th>
           </tr>
         </thead>
         <tbody>
           {versions.map((v) => (
             <tr key={v.config_version_id}>
-              <td>v{v.version}</td>
+              <td>
+                v{v.version}
+                {v.version === current && <span className="hint inline">current</span>}
+              </td>
               <td>{when(v.created_at)}</td>
-              <td>{v.created_by}</td>
+              <td className="small wrap-any">{v.created_by}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </>
   );
 }

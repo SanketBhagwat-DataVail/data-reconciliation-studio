@@ -18,7 +18,7 @@
 **Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
 **Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike, type registry, admin screen, connection test, access and the first SQL Server comparison through the app (C0–C5, with spikes S3 source side and S6).
-**Next:** the last UI polish slice, UI4 (Phase 1c, decided 2026-12-18; UI0–UI3 ✅, approved by the user 2026-12-21). Phase 2a, Power BI measure checks, is done (PB0–PB6 ✅, 2026-12-18). Further Power BI work should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
+**Next:** to be decided by the user (open decisions in §8). The UI polish is done (Phase 1c, UI0–UI4 ✅, approved by the user 2026-12-21), and so is Phase 2a, Power BI measure checks (PB0–PB6 ✅, 2026-12-18). Further Power BI work should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
 
 ## 1. Status
 
@@ -320,7 +320,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 - **Done when** a SQL Server instance is connected, tested and compared entirely through the app (S2 is already proven by CLI; C5 repeats it through the app and runs S3/S6).
 - Slices C0–C5 in EXECUTION_PLAN §3a.
 
-### Phase 1c — UI polish (decided 2026-12-18)
+### Phase 1c — UI polish (decided 2026-12-18; UI0–UI4 ✅ 2026-12-21)
 - **Goal:** the app should look finished enough to show a client. Today it is usable but looks unpolished.
 - **User decisions (2026-12-18):**
   - Scope: the overall look, the reconciliation list, the new-check wizard and the run results page. The Connections, schedule and investigate screens get the same look.

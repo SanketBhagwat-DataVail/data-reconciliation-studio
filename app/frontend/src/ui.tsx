@@ -83,9 +83,9 @@ export function useInterval(fn: () => void, ms: number, on: boolean) {
 
 export function Loading({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="state" role="status">
-      <span className="spinner" aria-hidden /> {label}…
-    </div>
+    <p className="hint" role="status">
+      <Spinner /> {label}…
+    </p>
   );
 }
 
@@ -110,9 +110,7 @@ export function ErrorState({
       <strong>{title}</strong>
       <span>{message}</span>
       {retry && status !== 403 && (
-        <button className="btn" onClick={retry}>
-          Try again
-        </button>
+        <Button onClick={retry}>Try again</Button>
       )}
     </div>
   );
@@ -133,9 +131,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
       <div className="state state-error" role="alert">
         <strong>Something went wrong on this page.</strong>
         <span className="mono small">{this.state.error.message}</span>
-        <button className="btn" onClick={() => window.location.reload()}>
-          Reload
-        </button>
+        <Button onClick={() => window.location.reload()}>Reload</Button>
       </div>
     );
   }
@@ -164,11 +160,11 @@ export const EmptyState = Empty;
 export function Warnings({ items }: { items: string[] | null | undefined }) {
   if (!items?.length) return null;
   return (
-    <ul className="warnings">
+    <Notice tone="warning">
       {items.map((w) => (
-        <li key={w}>{w}</li>
+        <div key={w}>{w}</div>
       ))}
-    </ul>
+    </Notice>
   );
 }
 

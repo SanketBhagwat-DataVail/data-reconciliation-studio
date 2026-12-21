@@ -212,6 +212,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 - One pass over every page for spacing, alignment, wording, and empty and error states.
 - **Done when:** no page still uses the old styling; the user approves a full walk-through of the app, from the reconciliation list to a run, then the differences, a download and Connections; plus the common done-when.
 
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`connections.tsx`, `schedule.tsx`, `pages.tsx`, `ui.tsx`); the old styles are removed. Connections the app doesn't manage are folded away below its own, removing access asks first, and the engine shows only in a run's evidence. Fixed on the way: the run history counted checks that couldn't be compared as passed; it now says how many failed. No API change.
+
 ## 4. Phase 2 and 3
 
 Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client report, Genie + AI narrative, Teams, trends (Phase 2); sign-off, rule library, ServiceNow/Jira, templates (Phase 3).
