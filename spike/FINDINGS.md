@@ -287,9 +287,89 @@ A temporary endpoint in the dev app (removed afterwards) ran each step with the 
 1. **The connection holds the secret.** Create the connection through the UC REST API as the admin (`catalog.connections` scope), with the secret in the request body. Unity Catalog stores it, redacts it, and checks it at creation. No secret scope and no service-principal privilege are involved; rotating means updating the connection.
 2. **A secret scope written by the app.** The app's service principal gets WRITE on a dedicated scope (for example `recon-studio-connections`) and writes the secret there, and the connection references it with `secret(...)`. This works for both connection types, but WRITE includes READ, so the app's identity could read every connection secret.
 
+## S3 source side and S6 — SQL Server through a UC connection ✅ (2026-12-17)
+
+Source: the Fabric SQL stand-in, `recon_fabric_sqltest.dbo.spike_orders` (4 rows, collation `SQL_Latin1_General_CP1_CI_AS`). Target: `sandbox.recon_s6.spike_orders_target`, a Databricks copy made through the foreign catalog with seeded differences (`spike/s6_seed.sql`). Each engine ran on `recon-runner`, strict and case/space-insensitive (configs `s6_*`).
+
+| Case (SQL Server → Databricks) | DataComPy strict | DataComPy ignore case/spaces | Lakebridge strict | Lakebridge `lower(trim())` transformations |
+|---|---|---|---|---|
+| `Customer 1` → `customer 1` (case only) | mismatch | equal | mismatch | equal |
+| `customer 2 ` → `customer 2` (trailing space) | mismatch | equal | **not seen** | equal |
+| All-NULL row on both sides | equal | equal | equal | **missing on both sides** |
+| `datetime2(7)` values (3 rows) | equal | equal | **all 3 differ** | **all 3 differ** |
+| Row only in the target | found | found | found | found |
+
+- **S3 source side works**: Lakebridge 0.17 reads a SQL Server source through the UC connection with `remote_query(<connection>, database => <SQL Server database>, query => ...)` (`dialect: tsql`, `uc_connection_name`). The "catalog" it needs is the SQL Server database name, read from the foreign catalog's `database` option. No secret scope involved.
+- **Lakebridge reads `datetime2` as 7-digit text** (`2026-01-01 10:00:00.1234567`, `…11:30:00.0000000`), so every timestamp differs from Databricks' microseconds. Any table with a `datetime2` column fails on every row.
+- **Lakebridge with `lower(trim())` transformations loses NULL rows**: the all-NULL row is reported missing in the source *and* in the target.
+- Lakebridge strict ignores trailing spaces, as on Databricks sources (the "trailing spaces not compared" limit).
+- **DataComPy through the foreign catalog was right in both modes.** Limits: `datetime2(7)` arrives cut to microseconds (`.9999999` → `.999999`, truncated, not rounded), so a 7th-digit difference is invisible; filters push down and follow the source collation (S2).
+- **Decision (PLAN §8 #15, 2026-12-17): SQL Server sources always use DataComPy**; join keys are required; a pinned `lakebridge` engine is refused. Case and trailing-space options stay **off** by default, so a value whose case changed in migration is reported.
+
+## PB3 — measure checks in the runner ✅ (2026-12-17)
+
+`recon-runner` runs a measure check (config v2, `configs/pb3_*.json`): each side is read in place (Power BI through the connector, Databricks as one `GROUP BY ALL` query), both grids are collected and compared in memory (`recon_engine/measure_compare.py`, `measure_runner.py`); only differences and evidence are stored (`recon_run_summary.evidence`, JSON).
+
+| Run | Result |
+|---|---|
+| `orders_target` vs `recon_orders_demo`, Sales and Orders by Month × Region | **Passed**, 165 = 165 cells, 0 differences |
+| The model against itself | **Passed**, 0 differences |
+| Seeded: orders with `order_id % 50 = 0` left out of the Databricks side | **Failed**, 165 cells differ on both measures; SQL ground truth: 165 / 165; values match exactly (e.g. 2024-01 CENTRAL: 58,641 vs 59,862 orders) |
+| `Sales YTD` vs `sum(amount)` by month | **Failed** as expected: the model returns YTD for 9 of 33 months (TOTALYTD needs the Date table in the filter), so time-intelligence measures are compared through their base measure |
+| A table created after the model's last refresh | **Couldn't compare**: "the model was refreshed at 2026-12-14T16:51:25Z, before the oldest version … still has (2026-12-17 …)" |
+
+- **Pinning needs one more rule.** The model's refresh read `orders_target` version 3 (2026-12-09). Predictive optimization later ran VACUUM (versions 4–5, 2026-12-16), and Delta refuses time travel past its file retention: `DELTA_UNSUPPORTED_TIME_TRAVEL_BEYOND_DELETED_FILE_RETENTION_DURATION` (168 hours). Without a fix, every model refreshed more than a week ago could not be compared. The runner now reads **the newest version with the same rows**: later commits that only tidy files (OPTIMIZE, VACUUM, property and constraint changes) are skipped over, and the evidence records the version at the refresh (3), the version read (5) and the commits skipped. A data-changing commit after the refresh keeps the pin; if that version is past retention, the check is "Couldn't compare".
+- **The comparison is in memory, not DataComPy.** Grids are aggregates (165 rows here; capped at 2M, then "use a coarser grain"). The rules that matter are not DataComPy features: keys match across types (Power BI sends a month as a midnight timestamp, Databricks as a date), a row the model dropped counts as zeros (`blank_equals_zero`), and a "(Blank)" member only the model has is "unmatched in model". Engine recorded as `measure_grid`.
+- A table-side dimension can be a row expression, e.g. `trunc(order_date, 'MM')` (validated like transforms).
+- Evidence per run: the job identity, the model's service principal (client ID from the connection), the DAX and SQL, the model refresh, the Delta versions, row counts and times.
+- Found while testing: four runs starting together raced to add the new `evidence` column (`DELTA_METADATA_CHANGED`); adding columns now retries.
+
+## PB4 — measure checks in the wizard (2026-12-17)
+
+Tested through the app's API as the signed-in user (the browser tool wasn't available, so the screens are type-checked but not yet clicked through).
+
+| Step | Result |
+|---|---|
+| Pickers | `recon_pbi` → workspace `recon-pb0` → model `recon_orders_demo`; tables `Date`, `Orders` with their columns; measures `Order Count`, `Sales Amount`, `Sales YTD` (marked "year to date") |
+| Validate `pb3_gold_vs_model`, `pb3_model_vs_model` | Valid; "The model returns 165 rows at this grain" |
+| Validate `pb3_ytd_vs_base` | Valid with a warning: one side looks like a year-to-date calculation |
+| A misspelt table column (`amout`) and model column (`Regoin`) | Both refused, each named (`UNRESOLVED_COLUMN` from the warehouse; "The model has no column Orders[Regoin]") |
+| Save `pb4_gold_vs_model` through the app, then Run now | Saved as v1; the run **Passed**: 0 differences on both measures |
+| Save it again unchanged | "No changes" (same content hash) |
+
+- `INFO.VIEW.TABLES/COLUMNS/MEASURES()` work through `executeQueries` from the warehouse, but **`Expression` is null for the service principal**, so time intelligence is recognised from measure names unless a model shows its DAX.
+- The app's Power BI calls use the same `http_request` through the user's warehouse session, so `USE CONNECTION` is checked for the user, not the app.
+- A model side's visibility check is one `GET /groups?$top=1` through its connection per user, cached like table probes.
+
+## PB5 — measure results and evidence in the app (2026-12-17)
+
+Demo `pb5_sales_demo`, saved and run from the app (run 934746816010358): Sales Amount (tolerance 0.01%) and Order Count by Month × Region, with orders left out of the Databricks side in two cells.
+
+| Cell | Databricks (source) | Model (target) | Difference |
+|---|---|---|---|
+| EAST 2025-03, orders | 53,989 | 59,939 | +5,950 (+11.02%) |
+| EAST 2025-03, sales | 269,343,041.90 | 299,018,607.95 | +29,675,566.05 (+11.02%) |
+| WEST 2024-11, orders | 59,351 | 59,969 | +618 (+1.04%) |
+| WEST 2024-11, sales | 297,009,365.56 | 300,108,456.05 | +3,099,090.49 (+1.04%) |
+
+- **Failed**, 2 of 165 cells per measure; the other 163 equal. SQL on `orders_target` version 5 gives the same counts and sums for both cells.
+- Hotspots: month 2025-03-01 and 2024-11-01, region EAST and WEST, two cells each, ranked by summed |difference|.
+- The run page, the differences CSV (with `difference`, `difference_pct`) and the evidence CSV were read through the app's API; the new components were rendered server-side with the live run's JSON (the browser tool wasn't available).
+- Differences are computed in decimal: in float, 299,383,941.14 − 293,318,331.85 printed as 6,065,609.289999962.
+- Found: the PB3 definitions in the app (`pb3_*`) show no runs. The PB3 runs were started from config files and don't link to those definitions. Runs started from the app link as expected.
+
+## PB6 — hardening (2026-12-17)
+
+- **On a SQL warehouse, `http_request` doesn't raise on a non-2xx answer.** It returns a row with `status_code` `400` and `text` = `[REMOTE_FUNCTION_HTTP_FAILED_ERROR] … failed with code 400, and error message 'HTTP request failed with status: {…}' SQLSTATE: 57012`, with the JSON body's quotes escaped as `\'`. In serverless jobs the same failure raises (PB2). The app read the text as the answer, so a DAX error in the wizard surfaced as a JSON parse error. Fixed: both transports go through one `response_from(status, text)` that extracts and unescapes the body.
+- **DAX errors are now readable:** `executeQueries` puts the message in `error["pbi.error"].details[].detail.value` and wraps names in `<oii>…</oii>`. The connector now shows e.g. "The value for 'No Such Measure' cannot be determined…".
+- **Contract test:** `tests/integration/record_powerbi_responses.py` records real answers through the warehouse (groups, datasets, refreshes, a 165-row grid, its count, `INFO.VIEW.*`, an unknown-measure error) into `tests/fixtures/powerbi/`. E-mail addresses and `configuredBy` are redacted. `tests/test_powerbi_contract.py` replays them through the real parser, pickers and metadata code, so a change in the response shape fails the build. Re-record when Power BI changes its API.
+- **Audit:** `connection.use` (the wizard's workspace, model and metadata reads), `run.differences` (each page of differences or hotspots opened), and the `connections` a run or schedule uses. Checked in Lakebase on the live app.
+- **Throttling budget:** saving a schedule estimates the Power BI requests of the checks that share its connection and start in the same minute (from the last run's evidence, else 4 per model side) and warns above 120 a minute. Tested live on a paused schedule (no warning, as expected); the over-budget case is unit-tested only.
+- **Docs:** `docs/POWERBI_ADMIN.md` for the client's Power BI admin (tenant settings, workspace role, capacity, what is supported); RUNBOOK §6a Power BI rotation and §7 audit actions.
+- **Browser walk-through:** done by the user on 2026-12-18 (measure wizard, run page, hotspots, evidence, both CSVs); no problems found. Phase 2a is complete.
+
 ## Go/no-go status (Databricks → Databricks scope)
-**Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. Still open: SQL Server source (S3 source side, S6; S2 ✅ on a Fabric SQL stand-in). S8 is done (see above).
+**Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).
 
 ## Pending
-- S3 (SQL Server side), S6: run against the Fabric SQL stand-in (`recon_fabric_sqltest`) before the trial ends; a lasting SQL Server is still pending from the team.
-- S9: Lakebridge support position.
+- A check on a real SQL Server (on-premises or Azure SQL, SQL logins, other collations); a lasting SQL Server is still pending from the team.

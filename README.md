@@ -31,12 +31,13 @@ With `engine: "auto"` (the default):
 
 | Situation | Engine |
 |---|---|
+| A SQL Server source (always; join keys required) | DataComPy, through the connection's foreign catalog |
 | `full_detail: true` (a complete exception file is wanted) | DataComPy |
 | `ignore_case` / `ignore_spaces` with join keys | DataComPy |
 | `ignore_case` / `ignore_spaces` without join keys | Lakebridge, with a warning that the options are ignored |
 | Otherwise | Lakebridge |
 
-DataComPy covers the two main Lakebridge gaps: it supports case- and space-insensitive comparison, and it returns complete mismatch output where Lakebridge returns samples. Lakebridge is still needed for keyless row-hash checks and for external sources. Details are in [PLAN.md](PLAN.md#2-verified-baseline-docs-checked-december-2026) and [spike/FINDINGS.md](spike/FINDINGS.md).
+DataComPy covers the two main Lakebridge gaps: it supports case- and space-insensitive comparison, and it returns complete mismatch output where Lakebridge returns samples. Lakebridge is still needed for keyless row-hash checks. For SQL Server sources it gave false failures in spike S6 (every `datetime2` value differed; NULL rows were lost by case-insensitive transformations), so they always use DataComPy. Details are in [PLAN.md](PLAN.md#2-verified-baseline-docs-checked-december-2026) and [spike/FINDINGS.md](spike/FINDINGS.md).
 
 ## The app
 

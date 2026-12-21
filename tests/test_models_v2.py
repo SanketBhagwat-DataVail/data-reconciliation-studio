@@ -178,7 +178,7 @@ def _mc_edit(path, value):
             _mc_edit(["dimensions", 0, "source"], {"table": "T", "column": "order_month"}),
             "takes no table",
         ),
-        (_mc_edit(["dimensions", 0, "source"], {"column": "order month"}), "invalid identifier"),
+        (_mc_edit(["dimensions", 0, "source"], {"column": "(select 1)"}), "row.s own columns"),
         (_mc_edit(["measures", 0, "source"], "(select max(x) from t)"), "row's own columns"),
         (_mc_edit(["measures", 0, "target"], "Sales\nAmount"), "control characters"),
         (_mc_edit(["measures", 1, "alias"], "MONTH"), "aliases must be unique"),
@@ -203,3 +203,10 @@ def test_external_source_cannot_feed_a_measure_check():
     )
     with pytest.raises(ValidationError, match="Databricks tables or Power BI models"):
         ReconConfig.model_validate(cfg)
+
+
+def test_table_dimension_may_be_an_expression():
+    from recon_engine.models import ReconConfig
+
+    cfg = _mc_edit(["dimensions", 0, "source"], {"column": "trunc(order_date, 'MM')"})
+    ReconConfig.model_validate(cfg)

@@ -116,26 +116,103 @@ Each slice runs end to end (config → run → result visible) before the next o
 - Types: `sqlserver` (UC connection + foreign catalog) and `powerbi` (UC HTTP connection, reusing the PB0 setup).
 - Unit tests: the form schema per type, and that secret fields never appear in any API response.
 
-#### C2. Connections screen (week 2)
+#### C2. Connections screen (week 2) — ✅ 2026-12-15 (4931411)
 - Admin-only page: list connections (from UC, with type, owner, last test result), add, edit, rotate credentials, archive.
 - Forms generated from the registry; secret inputs are write-only ("set" / "replace", never shown).
 - Created and changed as the signed-in user; missing `CREATE CONNECTION` / `CREATE CATALOG` is shown in plain words.
 
-#### C3. Test connection (week 2)
-- Probe per type, from the app: database = list schemas through the foreign catalog plus one `count(*)`; API = token request plus a ping endpoint.
+#### C3. Test connection (week 2) — ✅ 2026-12-15 (e289d27)
+- Probe per type, from the app: database = list schemas through the foreign catalog plus a read of **one row** (never `count(*)`, so a test never scans a client's large table); API = token request plus a ping endpoint.
+- The Databricks error is the same for a bad host, a blocked port and a wrong database, so the app checks DNS and TCP from its own network to name the failing layer (the app's network is not the warehouse's; the result says so).
 - Errors mapped to plain words: wrong credentials, host not found, network blocked or timed out, no permission, feature not enabled (`remote_query`).
 - Last test time and result stored in Lakebase; every test audited (no secrets in the payload).
 
-#### C4. Access and the wizard (week 3)
-- Grant and revoke `USE CONNECTION` (and `USE CATALOG` on the foreign catalog) to users or groups from the app.
-- The wizard lists only connections the user can use; their tables browse like any UC table.
-- The runner's grant check (M5) includes the connection.
+#### C4. Access and the wizard (week 3) — ✅ 2026-12-17 (1cc0429)
+- One access level, **"can compare"** (user decision, 2026-12-16), granted and removed as a whole from a "Who can compare with it" panel: `USE CONNECTION` on the connection plus `USE CATALOG`, `USE SCHEMA` and `SELECT` on the whole foreign catalog (`USE CATALOG` alone reads no table).
+- Grants run in SQL as the signed-in admin (`SHOW GRANTS` / `GRANT` / `REVOKE`, `sql` scope): the UC permissions REST API needs a `unity-catalog` scope that apps cannot request.
+- The wizard lists only connections the user can compare with; foreign catalogs are picked through their connection, and SQL Server system schemas are hidden.
+- The runner's grant check (M5) includes the connection. **In prod the runner runs as the deployment service principal, which needs "can compare" on each connection** (docs/RUNBOOK.md §6a).
 
-#### C5. End to end with SQL Server
+#### C5. End to end with SQL Server — ✅ 2026-12-17 (ffdc119)
 - Connect, test, grant and run a comparison against `recon_test` with no code change. S2 is already proven by CLI against the Fabric SQL stand-in (§6, 2026-12-15); C5 repeats it through the app.
-- SQL Server form fields for service-principal sign-in (from the API, not in the docs): `host`, `port`, `client_id`, `client_secret`, `token_endpoint`, `oauth_scope`; no `user`. The `client_secret` value is sent through the UC REST API (C0 decision), never as SQL text.
-- Run the S3 source side (Lakebridge over this connection, `uc_connection_name`) and S6 (collation cases) here, early, while the Fabric stand-in exists; they settle PLAN.md §8 #15 and the final go/no-go.
+- SQL Server sign-in: the form asks for tenant, client ID and client secret (service principal) or user and password (SQL login), plus trust server certificate; the app maps them to the UC options (`client_id`, `client_secret`, `token_endpoint`, `oauth_scope`, or `user`/`password`). Secrets go through the UC REST API (C0 decision), never as SQL text.
+- S3 source side and S6 run here (2026-12-17): settled PLAN.md §8 #15, **SQL Server sources always use DataComPy** (details in spike/FINDINGS.md).
 - Rotation runbook for connection credentials.
+
+## 3b. Phase 1c — UI polish (decided 2026-12-18), slices in build order
+
+**Goal:** make the app look finished enough to show a client (PLAN.md §7, Phase 1c).
+
+**Rules for every slice:**
+- Look only: no API, backend, engine or config changes, and no new npm dependencies.
+- Keep the wording rules: the four verdicts, "what was compared", the "consumption layer" labels, and the engine never shown as a choice.
+- Use the Databricks-native visual language: neutral greys, one blue accent, compact but readable density, clear tables. No Databricks logo or trademarks.
+- Build on plain CSS: tokens in `styles.css`, shared components in `ui.tsx`. Colours come only from tokens, in light and dark mode.
+- Accessibility: WCAG AA contrast, visible focus rings, everything usable by keyboard. Status is never shown by colour alone: verdicts carry a word and an icon.
+- Every page has loading, empty and error states.
+- **Done when (every slice):** `npm run build` passes, the existing tests pass, the slice is deployed to dev, and the user has clicked through it and approved it in light mode, dark mode and a narrow window (about 1024 px).
+
+**Before UI0:** PB6 is closed ✅. The user clicked through the PB4–PB5 screens on 2026-12-18, before the restyle, and found no problems.
+
+#### UI0. Design tokens and app shell (overall look)
+- Tokens in `styles.css`:
+  - colours: surfaces, text, lines, an accent, and the verdict colours Passed, Failed, Couldn't compare and Passed with limits;
+  - a type scale, a spacing scale, radius, elevation and focus;
+  - light and dark sets for all of them.
+- Shared components in `ui.tsx`:
+  - Button (primary, secondary, danger, quiet);
+  - VerdictBadge (word plus icon, one per verdict);
+  - Card, PageHeader (title, description, actions, breadcrumbs), Table (sticky header, sortable columns, row hover);
+  - Field (label, help, inline error), Select and searchable picker;
+  - Notice (info, warning, error), EmptyState, Skeleton/Spinner, Tabs.
+- App shell: one top bar with the app name and the signed-in user, navigation between Reconciliations and Connections, and the same page header pattern on every page.
+- **Done when:** every page renders inside the shell; no colour is hard-coded outside the tokens (checked with grep); plus the common done-when above.
+
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user. Side navigation (an icon rail below about 1180 px), light/dark/system switch, all pages on the shared `PageHeader`. Text and background token pairs checked for WCAG AA in both modes. The favicon's colour is the one exception to the tokens (it can't read CSS).
+
+#### UI1. Reconciliation list
+- A table, one row per reconciliation:
+  - name;
+  - kind: "Row check", or "Measure check · consumption layer";
+  - source → target;
+  - latest verdict (VerdictBadge) and when it ran;
+  - schedule;
+  - a Run button.
+- Search by name, and filters by verdict and kind.
+- An empty state that points to "New reconciliation", plus loading and error states.
+- **Done when:** a user can tell at a glance which checks failed most recently and run one, plus the common done-when.
+
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`app/frontend/src/list.tsx`). Newest runs first; result filters with counts; Run per row, with a refusal shown under the row. No API change.
+
+#### UI2. New-check wizard (row checks and measure checks)
+- A stepper at the top shows every step, the current one and what's done; the first choice is "Rows of two tables" or "Measure check (consumption layer)".
+- The same field layout on every step. Validation messages appear next to the field they're about, not only at the end.
+- Pickers can be searched: connection → catalog/schema/table, and workspace → model → columns/measures.
+- The review step is a summary card the user can read before saving: sides, keys or grain, measures, tolerances, and the "measure checks complement row checks" note where it applies.
+- Back, Next and Save stay visible at the bottom.
+- **Done when:** the user creates a row check and a measure check without help; the form still turns every saved config back into the same JSON (the existing round trip); plus the common done-when.
+
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`steps.tsx`, `wizard.tsx`, `measure.tsx`). All 15 saved configs open and save with the same settings; five older measure checks also get their workspace and model names filled in (labels only). Fixed on the way: excluding a column that exists on one side only was lost when a check was edited, which could fail its schema check. No API change.
+
+#### UI3. Run results page
+- A verdict banner at the top: a large VerdictBadge, the one-line "what was compared", and any limits text ("Passed with limits: …", "Couldn't compare: …").
+- Summary tiles: checks, differences and rows compared. Then the checks list, one row per check, each with its verdict.
+- Differences table: sticky header, paging, a column filter, and search by key.
+- Measure runs:
+  - the "consumption layer" notice;
+  - the grid view filtered by measure, with differences and %;
+  - hotspots by dimension value.
+- Evidence in a collapsible panel. The downloads (differences CSV, evidence.csv) sit together in one place.
+- **Done when:** the user approves the page on four runs: a `pb5_sales_demo` run (Failed), a Passed run, a "Couldn't compare" run and a "Passed with limits" run; plus the common done-when.
+
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user on four runs, one per verdict (`results.tsx`, `investigate.tsx`, `measure_results.tsx`). Row checks and measure checks now share one page and one differences view. The demo check `orders_within_limits` was added on dev for the "Passed with limits" run. No API change.
+
+#### UI4. Remaining screens and final consistency pass
+- Connections (list, add/edit form, test result, "can compare" grants), schedule and investigate: moved onto the shared components.
+- One pass over every page for spacing, alignment, wording, and empty and error states.
+- **Done when:** no page still uses the old styling; the user approves a full walk-through of the app, from the reconciliation list to a run, then the differences, a download and Connections; plus the common done-when.
+
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`connections.tsx`, `schedule.tsx`, `pages.tsx`, `ui.tsx`); the old styles are removed. Connections the app doesn't manage are folded away below its own, removing access asks first, and the engine shows only in a run's evidence. Fixed on the way: the run history counted checks that couldn't be compared as passed; it now says how many failed. No API change.
 
 ## 4. Phase 2 and 3
 
@@ -156,7 +233,7 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Queries run **unfiltered**, as the service principal with a workspace role above Viewer, so RLS does not apply.
 - Measures with built-in logic are compared at their **base measure**; exceptions are decided per measure in the pilot.
 
-**Approach (compare in place, PLAN.md §5):** at run time the connector queries the measure grid from each side into an **in-memory DataFrame**; nothing is staged or copied. The existing runner then compares the two grids with DataComPy, using the dimension columns as the key and a tolerance per measure. Only results and evidence are stored. No engine changes.
+**Approach (compare in place, PLAN.md §5):** at run time the connector queries the measure grid from each side into an **in-memory DataFrame**; nothing is staged or copied. The runner then compares the two grids in memory, using the dimension columns as the key and a tolerance per measure (not DataComPy; user decision 2026-12-17, PB3). Only results and evidence are stored.
 
 ### Prerequisites (we provide them)
 | # | Item | Notes |
@@ -203,15 +280,27 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Evidence recorded per side: DAX text, service principal id, workspace and model ids, **the model's last refresh time** (from the refresh history API), query time and row count.
 - **Done when:** unit tests cover DAX generation and escaping, response parsing and paging (recorded API responses), and an integration test reads `recon_orders_demo` into a DataFrame with no table written.
 
-#### PB3. Runner: read in place and measure compare (week 3)
+#### PB3. Runner: read in place and measure compare (week 3) — ✅ 2026-12-17 (222aa84)
+**Result:** Gold vs `recon_orders_demo` Passed (165 cells, 0 differences); the model against itself Passed; a seeded run found 165/165 differing cells, exactly as SQL ground truth; `Sales YTD` vs the monthly sum Failed as expected (base-measure rule confirmed); a table created after the model refresh gave "Couldn't compare". Details in spike/FINDINGS.md (PB3).
+- **As built, beyond the spec:** a table-side dimension may be a row expression (e.g. `trunc(order_date, 'MM')`), validated like transforms (PB1 had column names only). Evidence is a JSON column `recon_run_summary.evidence` (job identity, the model's service principal, DAX and SQL, model refresh, Delta versions, rows, times). Mismatch kinds: `measure_mismatch`, `missing_in_source` / `missing_in_target`, `unmatched_in_model`. The difference and percentage are not stored; PB5 computes them from the two values. Concurrent runs adding a results column now retry instead of failing.
+- **Two changes accepted by the user (2026-12-17, PLAN.md §8 #18, #19)** are written into the spec below: pinning to the newest version with the same rows, and comparing the grids in memory rather than with DataComPy.
+
+Spec (as built):
 - Runner step `read`: for each non-table side, call the connector and keep the DataFrame in memory. **No staging tables.**
-- Databricks side of a measure check: run the generated `SELECT <dims>, <aggregates> … GROUP BY <dims>` as a DataFrame, **pinned to the Delta version that was current at the model's last refresh** (`TIMESTAMP AS OF <refresh end time>`) for Import-mode models, or to the current version for DirectQuery models (PLAN.md §5, same moment on both sides). The refresh time and the Delta version are recorded as evidence. If time travel can't reach that moment (vacuumed history), the check ends as "Couldn't compare: model refresh older than the table's history".
+- Databricks side of a measure check: run the generated `SELECT <dims>, <aggregates> … GROUP BY <dims>` as a DataFrame, **pinned to the rows at the model's last refresh** for Import-mode models, or to the current version for DirectQuery models (PLAN.md §5, same moment on both sides). The pin is the last commit at or before the refresh end, from `DESCRIBE HISTORY` (`TIMESTAMP AS OF` fails when the refresh is newer than the last commit). The runner then reads the newest version with the same rows, skipping commits that only tidy files (OPTIMIZE, VACUUM, property and constraint changes), because Delta refuses time travel past its 7-day file retention and predictive optimization VACUUMs on its own. Evidence records the refresh time, the version at the refresh, the version read and the commits skipped. If data changed after the refresh and that version is past retention, the check ends "Couldn't compare: model refresh older than the table's history".
 - Blank members: the "(Blank)" dimension member from the model is compared explicitly and reported as "unmatched in model".
-- Route measure checks to DataComPy, with key = dimension aliases and tolerance per measure. The adapter writes the normal `recon_check_result` and `recon_mismatch` rows: kind `measure_mismatch`, the key, the measure alias, both values, the difference and the percentage. Grid rows missing on either side are reported as missing-in-source / missing-in-target.
+- Measure checks are compared **in memory** (engine `measure_grid`, not DataComPy): key = dimension aliases, matched across types (a Power BI month timestamp against a Databricks date), `blank_equals_zero`, tolerance per measure, cap 2M rows then "use a coarser grain". The runner writes the normal `recon_check_result` and `recon_mismatch` rows: kind `measure_mismatch` (column = measure alias), the key and both values; the difference and percentage are computed in the app (PB5). Grid rows missing on either side are reported as missing-in-source / missing-in-target.
 - The run summary stores the evidence from both sides (queries, timestamps, Delta version, model refresh time, row counts, identity). Only the mismatch records are stored, masked and capped, or keys only when the definition asks for it.
 - **Done when:** an integration test against `recon_orders_demo` matches SQL ground truth, for both Databricks ↔ Power BI and Power BI ↔ Power BI (the model compared with itself gives 0 differences). `Sales YTD` compared as a base measure confirms the rule.
 
-#### PB4. Wizard: Power BI side and measure check (weeks 3–4)
+#### PB4. Wizard: Power BI side and measure check (weeks 3–4) — built 2026-12-17; screens still to be clicked through in a browser
+**Result:** through the app's API, as the signed-in user: the pickers list `recon_pbi` → `recon-pb0` → `recon_orders_demo` and its tables, columns and measures; the PB3 configs validate (165 rows at Month × Region; `Sales YTD` against `sum(amount)` warns "year to date"); a misspelt column and a misspelt measure are both named; `pb4_gold_vs_model` was saved through the app and run from it: **Passed**, 0 differences. Saving it again unchanged gives "no changes". The wizard's form turns every PB3 config back into the same JSON. Details in spike/FINDINGS.md (PB4).
+- **As built:** "New reconciliation" first asks what to compare: "Rows of two tables" or "Measure check (consumption layer)". The measure wizard has four steps: what to compare (a Databricks table or another model, against a model), grain (pick model columns; the table column is filled in by name, a date column gets a day/month/quarter/year grain from the column's name, e.g. Month → `trunc(order_date, 'MM')`), measures (model measures; the table side is a picked function and column, e.g. "Sum of amount"; tolerance ± absolute + %), review and save. Nobody types DAX or SQL; an expression the wizard can't show as picks is kept as saved.
+- Power BI calls from the app go through the user's own warehouse session (`http_request` on the connection), so Unity Catalog checks `USE CONNECTION` for that user; no app-side allow-list.
+- Validation of a measure check: each Databricks table is readable and its grid query runs (`LIMIT 1`); each model is reached through its connection, its columns and measures exist, a one-row `TOPN` preview runs, and its rows at the grain are counted: a note under one query's limit, a warning with the page count above it, an error above 2M rows.
+- Time intelligence is spotted from the DAX when the model shows it, else from the name: the service principal gets `Expression` = null from `INFO.VIEW.MEASURES()`, so names (YTD, MTD, QTD, PY, LY…) carry the hint.
+- Who sees a measure check: its Databricks tables must be readable **and** each model side's connection usable (one `GET /groups` through it, cached like table probes). A model-only definition is therefore hidden from users without the connection (fail closed). PB5 keeps this rule for results.
+- The config's model side may carry `workspace_name` and `dataset_name`, for display only; the ids decide what is read.
 - A new side type, "Power BI semantic model": pick the connection, then the workspace, then the model. Workspaces and models are listed through the service principal and only shown to users allowed by the PB0 access model.
 - The semantic model is the consumption layer (PLAN.md §2):
   - it is offered as the **target** by default; as the **source** only for BI-to-BI migrations, where the old model is the reference;
@@ -227,7 +316,15 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Validation: names exist in the model; a test query runs with a 1-row preview on each side; a grid-size estimate warns before the paging limit.
 - **Done when:** a non-technical user creates and saves a Power BI ↔ Databricks measure check without writing DAX or SQL.
 
-#### PB5. Results and evidence in the app (week 4)
+#### PB5. Results and evidence in the app (week 4) — built 2026-12-17; screens checked by a server-side render, not yet in a browser
+**Result:** the pilot-style demo `pb5_sales_demo` (Sales Amount and Order Count by Month × Region; orders left out of the Databricks side in EAST 2025-03 and WEST 2024-11) was saved and run from the app: **Failed** with exactly those 2 cells per measure. SQL ground truth matches (EAST 2025-03: 53,989 vs 59,939 orders, −11.0%; WEST 2024-11: 59,351 vs 59,969). Hotspots by dimension point to 2025-03 / EAST and 2024-11 / WEST. Details in spike/FINDINGS.md (PB5).
+- **As built:** a measure run's page opens with a "consumption layer" notice ("matching measures don't prove that every row is correct; row checks do that"). Its checks are titled "Measure checks (consumption layer)" and named in their own words (e.g. "sales: sum(amount) vs Sales Amount"). The grid view filters by measure, ranks dimension values by differing cells (ties broken by summed |difference|), and lists cells with each dimension as a column, both values, the difference (target − source, computed in decimal by the app) and its % of the source. The list of reconciliations labels measure checks "Measure check · consumption layer".
+- The "what was compared" line for measure runs names both sides (the model by name), grid rows, the grain, the measures, the Delta version read (and the version at the model refresh), the model's refresh and the read time.
+- Evidence panel: per side, the connection and service principal, or the table and Delta version (with the commits skipped since the refresh), rows, read times, and the DAX or SQL. The job's identity is shown too.
+- **Deviation:** the evidence is its own CSV download (`evidence.csv`: side, item, value), next to the differences CSV. Putting it into the differences file would break its one-row-per-difference shape. The differences CSV of a measure run gains `difference` and `difference_pct`.
+- Verdicts: measure cells follow the same rules as row-level checks (a stored sample makes "Passed with limits: detail is a sample").
+- The access rule was built in PB4 (each model side's connection must be usable, fail closed); runs follow their definition.
+- Editing a definition saved outside the wizard fills in the workspace and model names, so later runs show the model by name.
 - The run page shows a measure-grid view: differences by dimension value and measure, hotspots by dimension, and filter by measure.
 - An evidence panel shows the DAX and SQL queries, the identity, the model's last refresh time, the Delta version and the query times. It is also included in the CSV export.
 - Results and reports label measure checks "consumption layer" and keep them separate from row-level results, so a matching measure is never presented as proof that the data is correct.
@@ -243,11 +340,19 @@ Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client r
 - Rotation runbook for the service-principal secret; audit events for connection use and mismatch access.
 - Contract test on recorded `executeQueries` responses, so the build fails if the response shape drifts.
 - Throttling budget for scheduled runs; documentation for the client's admin (tenant settings, workspace role, capacity).
-- **Done when:** the PLAN.md §6 security checklist passes for Power BI runs.
+- **Open from PB4–PB5:** the measure wizard and the measure results page have not been clicked through in a browser yet (the browser tool was unavailable; they were checked through the API and a server-side render). Walk through both: create `pb5_sales_demo`-style check in the wizard, then open its run.
+- **Done when:** the PLAN.md §6 security checklist passes for Power BI runs, and the PB4–PB5 screens have been clicked through in a browser.
+- **Status: ✅ (2026-12-18).** Built, deployed and checked live (2026-12-17, `e97c57d`); the user clicked through the PB4–PB5 screens in a browser on 2026-12-18 and found no problems.
+  - Rotation: RUNBOOK §6a (Power BI part); admin guide `docs/POWERBI_ADMIN.md`.
+  - Audit: `connection.use` and `run.differences` events, `connections` on `run.submit` and `schedule.*`; seen in Lakebase.
+  - Contract test: `tests/test_powerbi_contract.py` on fixtures recorded with `tests/integration/record_powerbi_responses.py`.
+  - Throttling: saving a schedule warns when checks on the same connection starting in the same minute could exceed 120 requests a minute.
+  - Found and fixed: on a SQL warehouse `http_request` returns a failed call as a row instead of raising, so wizard DAX errors were misread (`spike/FINDINGS.md` PB6).
+  - PLAN.md §6 Power BI rows ✅. Browser walk-through done by the user (the build session's browser tool couldn't connect).
 
 **Docs check, 2026-12-14 (details in `spike/FINDINGS.md`):**
 - **`executeQueries` does not accept a service principal on models with RLS or SSO,** even though RLS would not filter it. PB0 must test the alternatives on an RLS model: XMLA as the service principal, or a dedicated Contributor user account.
-- INFO functions and DMVs are not available through `executeQueries`, so model metadata needs XMLA or the Fabric item-definition API.
+- The docs say INFO functions and DMVs are not available through `executeQueries`. **Tested otherwise (PB0/PB4):** `INFO.VIEW.*` functions work as the service principal, but a measure's `Expression` comes back null, so time intelligence is recognised by measure name only. The Fabric item-definition API (`getDefinition`) also returns the model, and XMLA is not needed for metadata.
 - The documented limits are 100k rows / 1M values / 15 MB per query and 120 requests a minute. These are now built into the connector code.
 
 ### Feasibility check before implementation (2026-12-14)
@@ -279,16 +384,16 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 | PB0 UC HTTP connection for credentials | ✅ Verified 2026-12-15 | A `TYPE HTTP` connection with OAuth M2M and `secret(...)` for the client secret; `http_request` reached both `GET /groups` and `executeQueries` (200) | Access to a Power BI connection can be a `USE CONNECTION` grant. The calls run in SQL and return text, so the runner goes through Spark SQL |
 | PB1 Config v2 | ✅ Feasible | A code change only; `ReconConfig` is pydantic with a version field | Keep the `content_hash()` of v1 configs stable (tested) |
 | PB2 Connector (DAX, paging, evidence) | ✅ Feasible | The pure parts are built and tested; the refresh-history API exists | `SUMMARIZECOLUMNS` drops all-blank rows, which `blank_equals_zero` handles |
-| PB3 Runner, in-memory read + DataComPy | ✅ Feasible | The runner and DataComPy are proven (M2, S7). DataComPy compares any Spark DataFrame, and measure grids are small (≤100k rows per page), so `createDataFrame` in memory is fine on serverless | Lakebridge cannot take in-memory DataFrames, so connector sides always route to DataComPy (already the rule) |
+| PB3 Runner, in-memory read + DataComPy (as built: in-memory grid compare, see PB3) | ✅ Feasible | The runner and DataComPy are proven (M2, S7). DataComPy compares any Spark DataFrame, and measure grids are small (≤100k rows per page), so `createDataFrame` in memory is fine on serverless | Lakebridge cannot take in-memory DataFrames, so connector sides always route to DataComPy (already the rule) |
 | PB4 Wizard | ✅ Feasible | The app's wizard pattern exists (M4) | Listing workspaces and models goes through the UC HTTP connection, so only users with `USE CONNECTION` can list them (PB0 decision); no separate allow-list |
 | PB5 Results and evidence | ✅ Feasible | The investigation screens exist (M6) | — |
 | Four verdicts on existing checks | ✅ Feasible | The runner already records pass/fail per check, whether the detail is complete or sampled, the engine and the duplicate-gate stop (M2/M6) | A results-schema change (a verdict state plus a limits text) and the UI labels; existing runs map as: failed → Failed; gate stop → Couldn't compare; passed on Lakebridge or sampled → Passed with limits |
-| Measure check pinned to the model refresh time | ✅ Feasible | The refresh-history API returns the refresh end time; Delta `TIMESTAMP AS OF` reads that moment | Fails clearly if VACUUM has removed that history (covered by "Couldn't compare") |
+| Measure check pinned to the model refresh time | ✅ Feasible | The refresh-history API returns the refresh end time; Delta `TIMESTAMP AS OF` reads that moment | Fails clearly if VACUUM has removed that history (covered by "Couldn't compare"). As built: pinned through `DESCRIBE HISTORY` and the newest version with the same rows (PB3) |
 | PB6 Hardening | ✅ Feasible | — | Throttling: the service principal counts as one "user" for the 120 requests a minute, shared by all scheduled runs |
 
 **Blockers outside this plan:**
 1. **Azure subscription `MySQL-Team`** (0d278517-3a04-476c-b264-a46e353f903d, DatavailDEV, Active; user's screenshots 2026-12-15). Same directory as everything built so far. Confirmed 2026-12-15: plan "Azure Plan", the user is Contributor on the whole subscription, no budgets, `Microsoft.Sql` and `Microsoft.Fabric` registered by the user (2026-12-15). Still needed: the owner's OK to spend (owner unknown; a shared team subscription) and a budget alert before creating anything. Create nothing until the user decides. Proposed, not decided: an F2 capacity for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance for C5/S3/S6 (PLAN.md §8 #1).
-2. **The trial ends about 2027-02-12.** It stops being a hard stop once the F2 capacity and Azure SQL are in place on `MySQL-Team` (if its owner agrees): move `recon_orders_demo` and the SQL test data across before then. Without them, C2–C5 (with S3/S6) and PB3–PB6 must finish on the trial.
+2. **The trial ends about 2027-02-12.** It stops being a hard stop once the F2 capacity and Azure SQL are in place on `MySQL-Team` (if its owner agrees): move `recon_orders_demo` and the SQL test data across before then. Without them, PB3–PB6 must finish on the trial (C5, S3 and S6 are done).
 3. ~~Execute Queries tenant setting~~: on, proven by the first grid query (2026-12-14).
 
 **Verdict:** the Power BI plan can be implemented as written for **models without RLS**. RLS models depend on proving XMLA from serverless, set aside in PB0 for a separate spike before the first client model with RLS (PLAN.md §8 #16). Everything else is either verified or a normal build step.
@@ -307,8 +412,10 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 2. **SQL Server for the spike:** an existing instance, or a new Azure SQL DB? **Interim ✅ (user decision, 2026-12-15):** a Fabric SQL database on the trial capacity; a free SQL Server was the fallback if the connection had failed. A lasting instance is still open (PLAN.md §8, question 1).
 3. **Lakebase availability:** ✅ project `recon-studio` created (production branch, 0.5–1 CU, scales to zero after 5 minutes).
 4. **Frontend stack:** ✅ FastAPI + React (Vite, TypeScript), built into `app/static` and served by FastAPI.
-5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal) and compare base measures; exceptions are decided per measure in the pilot.
+5. **First BI connector:** ✅ Power BI / Fabric. We provide the service principal, tenant settings and Premium/Fabric capacity (PB-P1 to PB-P3). Measure checks run unfiltered (RLS does not apply to the Contributor service principal; models with RLS defined are not supported until XMLA is proven, PLAN.md §8 #16) and compare base measures; exceptions are decided per measure in the pilot.
 6. **Connections screen before the SQL Server spike:** ✅ (user decision, 2026-12-15). New sources of a supported type are set up in the app, with no code (§3a).
+7. **"Can compare" access level:** ✅ (user decision, 2026-12-16). `USE CONNECTION` plus `USE CATALOG`, `USE SCHEMA` and `SELECT` on the foreign catalog, all or nothing (C4).
+8. **SQL Server sources always use DataComPy:** ✅ (user decision after S6, 2026-12-17). Join keys required; ignore-case and ignore-spaces off by default (PLAN.md §8 #15).
 
 ## 6. Progress log
 
@@ -392,7 +499,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - `measure_check`: `dimensions` (alias, plus a column on each side; a model side also names its table), `measures` (alias, a measure name on a model side or a SQL aggregate on a table side, `abs_tol`, `rel_tol`), `blank_equals_zero` (default true).
   - Rules: a model side needs a measure check; a measure check runs no row checks (they default to off), uses no join keys or column mappings, runs on DataComPy, and queries a model side unfiltered; SQL aggregates pass the same read-only expression gate as filters.
   - Version 1 is untouched: a config without v2 features stays `schema_version` 1 even when the field is omitted, and its JSON and `content_hash()` are byte-identical (the hashes of the three example configs are pinned in `tests/test_models_v2.py`).
-  - Until PB3/PB4, the runner refuses a measure check and the app's validation reports "can't be set up in the app yet", so no v2 config is stored.
+  - Until PB3/PB4, the runner refused a measure check and the app's validation reported "can't be set up in the app yet". Both now take them (PB3 runner, PB4 wizard).
 - **PB2 ✅**: Power BI connector (`src/recon_engine/connectors/`).
   - `base.py`: the connector contract, `read(spark, side, grain) -> SideRead(df, evidence)`, and `grain_for(config, side)` from a measure check. The DataFrame is built in memory; nothing is written.
   - `powerbi.py`: requests go through the UC HTTP connection (`UCConnectionTransport`, `http_request`), or direct OAuth for spikes. Retries on 429/503 (60 s when the transport gives no `Retry-After`) and paces each client under 100 requests a minute.
@@ -420,6 +527,33 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - Builds the request bodies for the UC REST API (connection, foreign catalog), sent as the signed-in admin in C2. An edit without a secret keeps the stored one.
   - **Secrets never come back:** the app shows a connection only through an allow-list of non-secret options. Checked on the workspace's real connections: `recon_fabric_sqltest` and `recon_pbi` are recognised; the system MCP connections are listed as not managed. UC itself returns no secret options.
   - `GET /api/connection-types` serves the form schemas (no values); verified on the live app. 29 unit tests.
+- **C2 ✅**: Connections screen (`#/connections`; `app/backend/connections.py`, routes in `main.py`, `app/frontend/src/connections.tsx`).
+  - For workspace admins and members of `RECON_CONNECTION_ADMINS_GROUP` (default `admins`); others don't see the link, and the API answers 403.
+  - List: every UC connection the admin can see, with type, owner, last test (C3) and archive state; connections the app doesn't manage (e.g. the system MCP connections) are listed but not editable.
+  - Add: a form generated from the C1 registry; the connection is created through the UC REST API as the signed-in admin, then for SQL Server its foreign catalog. If the catalog fails, the connection is removed again, so nothing is half-made.
+  - Edit and rotate are one action: **Unity Catalog refuses an update without the secret** ("must include the following option(s): client_secret", checked 2026-12-15), so the form always asks for the secret again. Secret inputs are write-only and cleared after each save.
+  - Archive and restore: recorded in Lakebase (`recon.connection_meta`); the UC connection and its grants stay, so existing checks keep running. Archived connections are hidden unless asked for, and will leave the wizard's list (C4).
+  - UC errors in plain words, with secret values scrubbed: wrong client secret, unknown client or tenant, missing `CREATE CONNECTION` / `CREATE CATALOG`, someone else's connection, name taken. Every create, update, archive, restore and refusal is audited without secrets.
+  - Verified on the live app: list and detail (`recon_fabric_sqltest` with its catalog and database, `recon_pbi`), no secret in any answer; create with a wrong secret → "Microsoft Entra rejected the client secret", nothing created; bad form → the field named; editing a connection the app doesn't manage → refused; edit with a wrong secret or without one → refused, and the connection still works (`http_request` 200); archive → hidden from the default list, shown with "archived", restored. Not checked here: a successful create with a real secret through the app (it needs the secret typed in; the same REST call was proven in C0), and the screen in a browser (the TypeScript build passes).
+  - Found while testing: the Lakebase pool returns rows as dicts; fixed before sign-off.
+- **C3 ✅**: Test connection (`app/backend/connection_test.py`, `POST /api/connections/{name}/test`, a button on the connection page).
+  - Runs as the signed-in admin through their warehouse, after every save and on demand. The latest result is kept in `recon.connection_meta` and shown in the list; every test is audited (result and steps, no secrets).
+  - SQL Server: list the schemas of the foreign catalog (system schemas such as `sys` and `db_*` skipped), then read **one row** of the first table, `dbo` first. Changed from the planned `count(*)`: a test must not scan a client's large table.
+  - **Databricks hides why a SQL Server connection failed**: a wrong host, a blocked port and a wrong database all give the same `FAILED_JDBC.CONNECTION … Failed to connect to the database` (checked 2026-12-15). On that error the app checks from its own network whether the host name resolves and the port answers, and names the layer: host not found; no answer on the port (firewall, IP allow-list, private link); or server reached but the database refused (database name, database user, password). Caveat: the app's network is not the warehouse's, so a server open to one and not the other can be named wrongly; the message then still points at the firewall or the sign-in.
+  - Power BI: `GET /groups` through the HTTP connection. Lists the workspaces the service principal can see; none → "add it to the workspaces"; 401/403 → the Fabric tenant setting for service principals. Wrong secret, unknown client or tenant, missing `USE CONNECTION` / `USE CATALOG` and features not enabled are in plain words for both types.
+  - Verified on the live app: `recon_fabric_sqltest` → "Connected. Read dbo.spike_orders." (11 s, warehouse start included); `recon_pbi` → "Connected. Workspaces: recon-pb0." (2 s). Throwaway SQL-login connections created through the app, then removed: bad host → "can't be found"; real host, port 1499 → "didn't answer on port 1499"; real host, wrong password → "the server answered, but refused the connection to the database". The list shows the stored results. 13 unit tests (203 in all). Not checked here: the button in a browser (the TypeScript build passes).
+- **C4 ✅**: Access and the wizard (`app/backend/connection_access.py`, routes in `main.py`, "Who can compare with it" on the connection page, the source picker in the wizard).
+  - **"Can compare" is one access level**, granted and removed as a whole by the signed-in admin: USE CONNECTION on the connection, and for a database connection USE CATALOG, **USE SCHEMA and SELECT** on its foreign catalog. Wider than the C4 line above (USE CATALOG only): USE CATALOG alone lists the catalog but reads no table. The connection signs in as one read-only service principal per system, so this is read on what that sign-in sees. The page lists who holds it, flags partial grants ("missing USE SCHEMA, SELECT") with a button to complete them. A failed grant is taken back, so it is all or nothing. Every grant, removal and refusal is audited.
+  - **Grants run in SQL** (`SHOW GRANTS`, `GRANT`, `REVOKE`; `sql` scope). The Unity Catalog permissions REST API answers "does not have required scopes: unity-catalog", a scope apps can't request (checked 2026-12-16). `SHOW GRANTS` names its columns `Principal`, `ActionType`, `ObjectType`. A principal is quoted as an identifier, never pasted raw.
+  - **The wizard** offers "From: Databricks" or each connection the user can use: foreign catalogs Unity Catalog lists for them (`include_browse=false`) of a type the wizard browses, not archived. Picking one fixes the catalog; schemas and tables browse like any UC table, with SQL Server's own schemas (`sys`, `db_*`, `guest`, `information_schema`) hidden. The Databricks catalog list leaves foreign catalogs out. The catalogs are read from the REST answer as is: the SDK drops `securable_kind`.
+  - **Validation (the grant check, M5)**: a SQL Server source must be read through its own connection's foreign catalog, which the user must be able to use, and is then described as the user like any table. A foreign catalog picked as a Databricks table, or a catalog that isn't the named connection's, is an error. Running or scheduling a SQL Server definition is refused ("can be set up, but not run from the app yet") until the runner reads it in C5.
+  - Verified on the live app: `recon-studio-users` given "can compare" on `recon_fabric_sqltest` → USE CONNECTION on the connection and USE CATALOG, USE SCHEMA, SELECT on the catalog in Unity Catalog, listed as complete; an unknown group → "There's no user, group or service principal named …", nothing granted; removed → no grants left. The wizard lists `recon_fabric_sqltest (SQL Server)` and only `dbo`. Validation: the SQL Server source passes the catalog check and reaches column matching; the foreign catalog as a Databricks table and a mismatched connection are refused. Found while testing: the `SHOW GRANTS` column names; fixed before sign-off. 13 unit tests (216 in all). Not checked here: the screens in a browser (the TypeScript build passes); the run refusal live (it needs a saved SQL Server definition).
+- **C5 ✅**: SQL Server end to end, with spikes S3 (source side) and S6 (`jobs/recon_runner.py`, `lakebridge_spec.py`, `routing.py`; results in spike/FINDINGS.md).
+  - The runner reads a SQL Server source through the connection's foreign catalog (Lakehouse Federation); its database name comes from the catalog, after checking the catalog belongs to the connection the config names. No Delta version is recorded for it. Lakebridge can read it too (`remote_query`, `dialect: tsql`, `uc_connection_name`), proven in S6.
+  - **S6 decided PLAN §8 #15: SQL Server sources always use DataComPy.** Lakebridge reads `datetime2` as 7-digit text, so every timestamp differs, and its `lower(trim())` workaround reports NULL rows missing on both sides. DataComPy was right strict and case/space-insensitive. Join keys are required and a pinned `lakebridge` engine is refused for SQL Server. Ignore options stay off by default (user's decision, 2026-12-17).
+  - The app's refusal to run SQL Server definitions (C4) is gone.
+  - Rotation runbook and the runner identity's access: docs/RUNBOOK.md §6a. In prod the runner runs as the deployment service principal, which needs "can compare" on each connection.
+  - Verified: the four S6 runs on `recon-runner` (table above, in FINDINGS); then through the app, as the signed-in user: validate → DataComPy ("sqlserver source: compared with datacompy"), save (`c5_sqlserver_orders`), Run now → the run page shows `customer` differing on orders 1 (case) and 2 (trailing space), order 5 missing in the source, `datetime2` values equal; row count 4 vs 5. 220 unit tests. Not checked here: the screens in a browser; a large table (the federated read is one JDBC connection); a real SQL Server (SQL logins, other collations).
 
 ## 7. First execution session (proposed)
 

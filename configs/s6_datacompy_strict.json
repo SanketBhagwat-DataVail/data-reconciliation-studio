@@ -1,0 +1,10 @@
+{
+  "name": "s6_datacompy_strict",
+  "description": "Spike S6: SQL Server source, datacompy, case/space strict",
+  "source": {"system": "sqlserver", "connection": "recon_fabric_sqltest", "catalog": "recon_fabric_sqltest", "schema": "dbo", "table": "spike_orders"},
+  "target": {"catalog": "sandbox", "schema": "recon_s6", "table": "spike_orders_target"},
+  "join_keys": ["order_id"],
+  "options": {"ignore_case": false, "ignore_spaces": false},
+  "engine": "datacompy",
+  "full_detail": false
+}

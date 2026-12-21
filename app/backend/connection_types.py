@@ -143,11 +143,9 @@ def _check(f: FormField, raw: Any) -> tuple[str | None, str | None]:
     return value, None
 
 
-def validate(
-    ctype: ConnectionType, values: dict[str, Any], *, keep_secrets: bool = False
-) -> dict[str, str]:
-    """Clean form values, or FormErrors keyed by field. With `keep_secrets` (an edit),
-    a missing secret means "keep the stored one" and is left out of the result."""
+def validate(ctype: ConnectionType, values: dict[str, Any]) -> dict[str, str]:
+    """Clean form values, or FormErrors keyed by field. Secrets are required on every
+    save, edits included: Unity Catalog refuses an update without them (C2)."""
     errors: dict[str, str] = {}
     clean: dict[str, str] = {}
     known = {f.key for f in ctype.fields}
@@ -161,8 +159,6 @@ def validate(
     for f in ctype.visible_fields(with_defaults):
         raw = values.get(f.key)
         if raw is None or (isinstance(raw, str) and raw == ""):
-            if f.secret and keep_secrets:
-                continue
             if f.default is not None:
                 raw = f.default
             elif f.required:
@@ -301,20 +297,17 @@ def uc_options(ctype: ConnectionType, clean: dict[str, str]) -> dict[str, str]:
                 "token_endpoint": _token_endpoint(clean["tenant_id"]),
                 "oauth_scope": "https://database.windows.net/.default",
             }
-            if "client_secret" in clean:
-                opts["client_secret"] = clean["client_secret"]
+            opts["client_secret"] = clean["client_secret"]
         else:
             opts["user"] = clean["user"]
-            if "password" in clean:
-                opts["password"] = clean["password"]
+            opts["password"] = clean["password"]
         return opts
     if ctype is POWERBI:
         opts = dict(ctype.fixed_options) | {
             "client_id": clean["client_id"],
             "token_endpoint": _token_endpoint(clean["tenant_id"]),
+            "client_secret": clean["client_secret"],
         }
-        if "client_secret" in clean:
-            opts["client_secret"] = clean["client_secret"]
         return opts
     raise FormErrors({"type": f"no option mapping for {ctype.key}"})
 

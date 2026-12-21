@@ -58,6 +58,93 @@ def read_config_text(args) -> str:
         return f.read()
 
 
+def foreign_database(catalog: str, connection: str | None) -> str:
+    """The source system's database behind a foreign catalog, after checking the catalog
+    belongs to the connection the config names (the app checked it as the user too)."""
+    from databricks.sdk import WorkspaceClient
+
+    info = WorkspaceClient().catalogs.get(catalog)
+    if (info.connection_name or "").lower() != (connection or "").lower():
+        raise ValueError(f"{catalog} is not the catalog of the connection {connection}")
+    database = (info.options or {}).get("database")
+    if not database:
+        raise ValueError(f"{catalog} names no source database")
+    return database
+
+
+def run_measure(spark, store, args, config, config_json: str, config_hash: str) -> None:
+    """A measure check (PB3): both grids read in place and compared in memory."""
+    import json
+
+    from recon_engine import measure_runner as mr
+    from recon_engine import verdicts as vd
+    from recon_engine.results import RunSummary, now
+
+    summary = RunSummary(
+        run_id=args.run_id,
+        config_name=config.name,
+        config_version_id=args.config_version_id
+        or f"{args.config_path or 'inline'}@{config_hash[:12]}",
+        config_hash=config_hash,
+        config_json=config_json,
+        engine=mr.ENGINE,
+        routing_reasons=["measure check: grids compared in memory"],
+        source_table=mr.side_label(config.source),
+        target_table=mr.side_label(config.target),
+        started_at=now(),
+    )
+    store.write_summary(summary)
+    try:
+        result = mr.run(spark, config)
+        summary.source_rows = result.rows.get("source")
+        summary.target_rows = result.rows.get("target")
+        summary.source_version = result.versions.get("source")
+        summary.target_version = result.versions.get("target")
+        summary.detail_complete = result.complete
+        summary.warnings.extend(result.warnings)
+        summary.evidence = json.dumps(result.evidence, default=str)
+        rows = vd.apply(
+            [
+                {
+                    "check_name": c.name,
+                    "passed": c.passed,
+                    "observed": c.observed,
+                    "details": c.details,
+                }
+                for c in result.checks
+            ],
+            summary.engine,
+            summary.detail_complete,
+        )
+        verdicts = [(r["verdict"], r["verdict_note"]) for r in rows]
+        store.write_checks(args.run_id, result.checks, verdicts)
+        frames = []
+        if result.records:
+            frames.append(
+                spark.createDataFrame(
+                    result.records,
+                    "mismatch_type string, key_json string, column_name string,"
+                    " source_value string, target_value string",
+                )
+            )
+        store.write_mismatches(args.run_id, frames, is_sampled=not result.complete)
+        summary.status = vd.run_verdict([v for v, _ in verdicts])
+    except Exception as e:  # noqa: BLE001 - record, then fail the job
+        summary.status = "ERROR"
+        summary.error_message = f"{type(e).__name__}: {e}\n{traceback.format_exc()[-3000:]}"
+        summary.ended_at = now()
+        store.write_summary(summary)
+        raise
+    summary.ended_at = now()
+    store.write_summary(summary)
+    print(f"run {args.run_id}: {summary.status} engine={summary.engine}")
+    for c in result.checks:
+        print("CHECK", c.name, c.passed, c.observed, c.limit, c.unit)
+    if summary.status == "FAILED" and args.fail_on_breach.lower() == "true":
+        failed = [c.name for c in result.checks if c.passed is False]
+        raise ThresholdBreached(f"run {args.run_id} failed checks: {', '.join(failed)}")
+
+
 def main() -> None:
     args = parse_args()
     sys.path.insert(0, args.src_path)
@@ -77,11 +164,11 @@ def main() -> None:
     store.ensure()
 
     config = ReconConfig.from_json(read_config_text(args))
-    if config.measure_check is not None:
-        # Version-2 configs parse, but reading Power BI models arrives in PB3.
-        raise NotImplementedError("measure checks can't run yet (Phase 2a, PB3)")
     config_json = config.to_json()
     config_hash = config.content_hash()
+    if config.measure_check is not None:
+        run_measure(spark, store, args, config, config_json, config_hash)
+        return
     decision = route(config)
 
     summary = RunSummary(
@@ -102,15 +189,20 @@ def main() -> None:
     results: list[ck.CheckResult] = []
     mismatch_frames = []
     try:
-        if config.source.system != "databricks":
-            raise NotImplementedError("external sources arrive with the SQL Server spike (S2)")
+        # An external source (SQL Server) is read through its connection's foreign
+        # catalog (Lakehouse Federation); Lakebridge reads it with remote_query.
+        external = config.source.system != "databricks"
+        source_database = (
+            foreign_database(config.source.catalog, config.source.connection) if external else None
+        )
 
         src_types = ops.column_types(spark, config.source.full_name)
         tgt_types = ops.column_types(spark, config.target.full_name)
         plan = plan_columns(config, src_types, tgt_types)
         results.append(ck.schema_check(plan))
 
-        summary.source_version = ops.delta_version(spark, config.source.full_name)
+        if not external:  # a federated table has no Delta history
+            summary.source_version = ops.delta_version(spark, config.source.full_name)
         summary.target_version = ops.delta_version(spark, config.target.full_name)
 
         src = ops.load(spark, config.source.full_name, plan.source_select, config.source_filter)
@@ -158,7 +250,13 @@ def main() -> None:
                     from recon_engine.runners import lakebridge_runner
 
                     er = lakebridge_runner.run(
-                        spark, config, plan, tgt_types, args.results_catalog, args.lakebridge_schema
+                        spark,
+                        config,
+                        plan,
+                        tgt_types,
+                        args.results_catalog,
+                        args.lakebridge_schema,
+                        source_database,
                     )
                 summary.engine_ref = er.engine_ref
                 summary.detail_complete = er.detail_complete

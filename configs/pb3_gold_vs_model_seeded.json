@@ -1,0 +1,52 @@
+{
+  "name": "pb3_gold_vs_model_seeded",
+  "description": "PB3: seeded differences: orders with order_id % 50 = 0 left out of the Databricks side",
+  "source": {
+    "catalog": "sandbox",
+    "schema": "recon_test",
+    "table": "orders_target"
+  },
+  "target": {
+    "kind": "powerbi_model",
+    "connection": "recon_pbi",
+    "workspace_id": "e7e5a1da-8c2a-4301-96f4-94342b269294",
+    "dataset_id": "a53b02cc-42f3-4259-bad0-af20b8bc30ea"
+  },
+  "source_filter": "order_id % 50 <> 0",
+  "measure_check": {
+    "dimensions": [
+      {
+        "alias": "month",
+        "source": {
+          "column": "trunc(order_date, 'MM')"
+        },
+        "target": {
+          "table": "Orders",
+          "column": "Month"
+        }
+      },
+      {
+        "alias": "region",
+        "source": {
+          "column": "region"
+        },
+        "target": {
+          "table": "Orders",
+          "column": "Region"
+        }
+      }
+    ],
+    "measures": [
+      {
+        "alias": "sales",
+        "source": "sum(amount)",
+        "target": "Sales Amount"
+      },
+      {
+        "alias": "orders",
+        "source": "count(*)",
+        "target": "Order Count"
+      }
+    ]
+  }
+}

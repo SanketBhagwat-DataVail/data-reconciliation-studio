@@ -7,6 +7,9 @@ export interface TableSel {
   catalog: string;
   schema: string;
   table: string;
+  /** Set when the table is read through a connection (its foreign catalog). */
+  connection?: string;
+  system?: string;
 }
 
 export interface ColRow extends MappingRow {
@@ -31,6 +34,8 @@ export interface Form {
   source: TableSel;
   target: TableSel;
   rows: ColRow[];
+  /** Saved exclusions of columns that exist on one side only; the schema check needs them. */
+  oneSidedExclusions: string[];
   sourceFilter: string;
   targetFilter: string;
   rowCount: boolean;
@@ -56,6 +61,7 @@ export function emptyForm(): Form {
     source: { ...emptyTable },
     target: { ...emptyTable },
     rows: [],
+    oneSidedExclusions: [],
     sourceFilter: "",
     targetFilter: "",
     rowCount: true,
@@ -102,7 +108,12 @@ const num = (v: string, fallback = 0) => {
   return v.trim() === "" || !isFinite(n) ? fallback : n;
 };
 
-const ref = (t: TableSel) => ({ catalog: t.catalog, schema: t.schema, table: t.table });
+const ref = (t: TableSel) => ({
+  ...(t.connection && { system: t.system, connection: t.connection }),
+  catalog: t.catalog,
+  schema: t.schema,
+  table: t.table,
+});
 
 export function toConfig(f: Form): Record<string, unknown> {
   const compared = f.rows.filter((r) => r.source);
@@ -124,7 +135,10 @@ export function toConfig(f: Form): Record<string, unknown> {
         ...(r.sourceTransform.trim() && { source_transform: r.sourceTransform.trim() }),
         ...(r.targetTransform.trim() && { target_transform: r.targetTransform.trim() }),
       })),
-    exclude_columns: compared.filter((r) => !r.include && !r.key).map((r) => r.target),
+    exclude_columns: [
+      ...compared.filter((r) => !r.include && !r.key).map((r) => r.target),
+      ...keptExclusions(f),
+    ],
     checks: {
       row_count: f.rowCount,
       schema: f.schema,
@@ -159,11 +173,22 @@ export function toConfig(f: Form): Record<string, unknown> {
   return config;
 }
 
+/** Saved one-sided exclusions that still apply: not since matched to a column. */
+export function keptExclusions(f: Form): string[] {
+  const used = new Set(f.rows.filter((r) => r.source).flatMap((r) => [r.target.toLowerCase(), r.source!.toLowerCase()]));
+  return f.oneSidedExclusions.filter((c) => !used.has(c.toLowerCase()));
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** Load a saved config into the form, using a fresh suggestion for column details. */
 export function fromConfig(c: any, s: Suggestion): Form {
   const f = emptyForm();
-  const sel = (t: any): TableSel => ({ catalog: t.catalog, schema: t.schema, table: t.table });
+  const sel = (t: any): TableSel => ({
+    catalog: t.catalog,
+    schema: t.schema,
+    table: t.table,
+    ...(t.connection && { connection: t.connection, system: t.system }),
+  });
   const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const has = (list: string[] | undefined, col: string) => (list ?? []).some((x) => eq(x, col));
   const srcType = new Map(s.source_columns.map((x) => [x.name.toLowerCase(), x.type]));
@@ -190,6 +215,9 @@ export function fromConfig(c: any, s: Suggestion): Form {
       targetTransform: m?.target_transform ?? "",
     };
   });
+  f.oneSidedExclusions = (c.exclude_columns ?? []).filter(
+    (x: string) => !f.rows.some((r) => r.source && eq(r.target, x)),
+  );
   f.sourceFilter = c.source_filter ?? "";
   f.targetFilter = c.target_filter ?? "";
   f.rowCount = c.checks?.row_count ?? true;

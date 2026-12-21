@@ -39,11 +39,6 @@ def col(name: str) -> str:
 # ---------- browsing ----------
 
 
-def list_catalogs(wh: Warehouse) -> list[str]:
-    rows = wh.query("SHOW CATALOGS")
-    return sorted(r["catalog"] for r in rows if _IDENT.match(r["catalog"]))
-
-
 def list_schemas(wh: Warehouse, catalog: str) -> list[str]:
     rows = wh.query(f"SHOW SCHEMAS IN {ident(catalog)}")
     names = [r["databaseName"] for r in rows]

@@ -1,0 +1,36 @@
+{
+  "name": "pb3_ytd_vs_base",
+  "description": "PB3: Sales YTD (time intelligence) against the base sum by month: differences expected, so compare base measures",
+  "source": {
+    "catalog": "sandbox",
+    "schema": "recon_test",
+    "table": "orders_target"
+  },
+  "target": {
+    "kind": "powerbi_model",
+    "connection": "recon_pbi",
+    "workspace_id": "e7e5a1da-8c2a-4301-96f4-94342b269294",
+    "dataset_id": "a53b02cc-42f3-4259-bad0-af20b8bc30ea"
+  },
+  "measure_check": {
+    "dimensions": [
+      {
+        "alias": "month",
+        "source": {
+          "column": "trunc(order_date, 'MM')"
+        },
+        "target": {
+          "table": "Orders",
+          "column": "Month"
+        }
+      }
+    ],
+    "measures": [
+      {
+        "alias": "sales",
+        "source": "sum(amount)",
+        "target": "Sales YTD"
+      }
+    ]
+  }
+}

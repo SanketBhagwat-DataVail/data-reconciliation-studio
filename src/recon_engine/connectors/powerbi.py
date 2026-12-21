@@ -171,13 +171,25 @@ def build_slice_counts_query(dimensions: Sequence[Dimension], measures: Sequence
 # --- Response parsing -------------------------------------------------------------------
 
 
+def error_text(err: dict[str, Any]) -> str:
+    """The service's own words from an error object: the details' messages (DAX errors
+    carry them there), else its message. Highlight tags like <oii>…</oii> are dropped."""
+    details = (err.get("pbi.error") or {}).get("details") or []
+    msgs = [
+        str((d.get("detail") or {}).get("value"))
+        for d in details
+        if isinstance(d, dict) and d.get("code") == "DetailsMessage"
+    ]
+    text = "; ".join(msgs) or err.get("message") or json.dumps(err)[:500]
+    return re.sub(r"</?oii>", "", text)
+
+
 def _raise_for_error(payload: dict[str, Any]) -> None:
     err = payload.get("error")
     if err:
-        detail = err.get("pbi.error", {}).get("details") or err.get("message") or err
         code = err.get("code", "")
         kind = LimitExceeded if code in LIMIT_CODES else PowerBIError
-        raise kind(f"query failed: {code} {detail}".strip())
+        raise kind(f"query failed: {code}: {error_text(err)}".strip())
 
 
 def parse_grid_response(
@@ -299,7 +311,19 @@ class UCConnectionTransport:
             # A non-2xx answer raises REMOTE_FUNCTION_HTTP_FAILED_ERROR instead of
             # returning the status (PB2); read the status and the service's body from it.
             return _failed_response(str(e))
-        return Response(int(row["status_code"]), row["text"] or "")
+        return response_from(int(row["status_code"]), row["text"] or "")
+
+
+FAILED_PREFIX = "[REMOTE_FUNCTION_HTTP_FAILED_ERROR]"
+
+
+def response_from(status: int, text: str) -> Response:
+    """`http_request`'s answer as a Response. On a SQL warehouse a non-2xx answer comes
+    back as a row whose text is the failure message (PB6), not as an exception (PB2,
+    serverless jobs): read the status and the service's body from it either way."""
+    if text.startswith(FAILED_PREFIX):
+        return _failed_response(text)
+    return Response(status, text)
 
 
 def _failed_response(message: str) -> Response:
@@ -307,7 +331,8 @@ def _failed_response(message: str) -> Response:
     if not m:
         raise PowerBIError(f"http_request failed: {message[:800]}")
     start, end = message.find("{"), message.rfind("}")
-    text = message[start : end + 1] if 0 <= start < end else message
+    # The body sits inside a quoted SQL message, with its single quotes escaped (\').
+    text = message[start : end + 1].replace("\\'", "'") if 0 <= start < end else message
     return Response(int(m.group(1)), text)
 
 

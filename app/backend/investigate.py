@@ -14,6 +14,7 @@ import csv
 import io
 import re
 from collections.abc import Iterable
+from decimal import Decimal, InvalidOperation
 
 MISMATCH_TYPES = (
     "value_mismatch",
@@ -21,7 +22,10 @@ MISMATCH_TYPES = (
     "missing_in_source",
     "duplicate_key_source",
     "duplicate_key_target",
+    "measure_mismatch",  # measure checks (PB3): one row per differing cell
+    "unmatched_in_model",
 )
+MEASURE_ENGINE = "measure_grid"
 PAGE_MAX = 200
 EXPORT_PAGE = 10_000
 EXPORT_MAX = 100_000
@@ -37,6 +41,10 @@ EXPORT_COLUMNS = [
 ]
 
 
+MEASURE_EXPORT_COLUMNS = [*EXPORT_COLUMNS[:6], "difference", "difference_pct", "sampled"]
+HOTSPOT_TOP = 10
+
+
 class FilterError(ValueError):
     pass
 
@@ -49,6 +57,10 @@ def check_for_group(mismatch_type: str, column: str | None) -> str | None:
         return mismatch_type
     if mismatch_type.startswith("duplicate_key_"):
         return "duplicate_keys_" + mismatch_type.removeprefix("duplicate_key_")
+    if mismatch_type == "measure_mismatch":
+        return f"measure:{column}" if column else None
+    if mismatch_type == "unmatched_in_model":
+        return "unmatched_in_model"
     return None
 
 
@@ -106,10 +118,17 @@ def overall_complete(detail_complete: bool | None, group_rows: list[dict]) -> bo
 def detail_note(engine: str | None, detail_complete: bool | None, cap: int | None) -> str:
     """How much of the row-level detail this run stored, in the engine's terms."""
     if detail_complete:
+        if engine == MEASURE_ENGINE:
+            return "Complete: every differing cell of the grid is stored."
         return "Complete: every difference found is stored."
     if detail_complete is None:
         return "Unknown: this run did not record whether its detail is complete."
     cap_text = f"{cap:,}" if cap is not None else "the configured cap of"
+    if engine == MEASURE_ENGINE:
+        return (
+            f"Sample: up to {cap_text} differing cells are stored. The counts in the checks"
+            " are complete."
+        )
     if engine == "lakebridge":
         return (
             f"Sample: Lakebridge stores up to {cap_text} rows per kind of difference, so"
@@ -159,6 +178,70 @@ def page_sql(table: str, where: str, limit: int, offset: int) -> str:
     )
 
 
+def _number(value) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        x = Decimal(str(value))
+    except InvalidOperation:
+        return None  # a hidden or hashed value, or a missing row's JSON
+    return x if x.is_finite() else None
+
+
+def difference(row: dict) -> tuple[float | None, float | None]:
+    """(target − source, as a % of |source|) for a differing measure cell; computed here,
+    not stored (PB3), in decimal so stored values subtract exactly. None when either value
+    isn't a number the user can see."""
+    if row.get("mismatch_type") != "measure_mismatch":
+        return None, None
+    s, t = _number(row.get("source_value")), _number(row.get("target_value"))
+    if s is None or t is None:
+        return None, None
+    d = t - s
+    return float(d), (None if s == 0 else float(100 * d / abs(s)))
+
+
+def with_difference(rows: list[dict]) -> list[dict]:
+    out = []
+    for r in rows:
+        d, pct = difference(r)
+        out.append({**r, "difference": d, "difference_pct": pct})
+    return out
+
+
+def hotspots_sql(table: str, where: str) -> str:
+    """Per dimension, the values with the most differing cells (measure checks), with the
+    summed absolute difference where the user can see values."""
+    cells = (
+        "SELECT dimension, value, count(*) AS cells,"
+        " sum(abs(try_cast(target_value AS DOUBLE) - try_cast(source_value AS DOUBLE)))"
+        " AS abs_difference"
+        f" FROM {table}"
+        " LATERAL VIEW explode(from_json(key_json, 'map<string,string>')) k AS dimension, value"
+        f" WHERE {where}"
+        " GROUP BY dimension, value"
+    )
+    ranked = (
+        "SELECT *, row_number() OVER (PARTITION BY dimension"
+        " ORDER BY cells DESC, abs_difference DESC NULLS LAST, value) AS rn"
+        f" FROM ({cells})"
+    )
+    return (
+        f"SELECT dimension, value, cells, abs_difference FROM ({ranked})"
+        f" WHERE rn <= {HOTSPOT_TOP} ORDER BY dimension, rn"
+    )
+
+
+def hotspot_groups(rows: list[dict]) -> list[dict]:
+    """[{dimension, values: [{value, cells, abs_difference}]}] in the order received."""
+    out: dict[str, list[dict]] = {}
+    for r in rows:
+        out.setdefault(r["dimension"], []).append(
+            {"value": r["value"], "cells": int(r["cells"]), "abs_difference": r["abs_difference"]}
+        )
+    return [{"dimension": d, "values": v} for d, v in out.items()]
+
+
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 _NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
@@ -173,25 +256,58 @@ def csv_cell(value) -> str:
     return text
 
 
-def csv_chunks(run_id: str, pages: Iterable[list[dict]]) -> Iterable[str]:
-    """CSV text: a header, then one line per stored difference."""
+def csv_chunks(run_id: str, pages: Iterable[list[dict]], measure: bool = False) -> Iterable[str]:
+    """CSV text: a header, then one line per stored difference. A measure check's rows
+    also carry the difference (target − source) and its percentage."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow(EXPORT_COLUMNS)
+    w.writerow(MEASURE_EXPORT_COLUMNS if measure else EXPORT_COLUMNS)
     yield buf.getvalue()
     for rows in pages:
         buf.seek(0)
         buf.truncate()
         for r in rows:
-            w.writerow(
-                [
-                    csv_cell(run_id),
-                    csv_cell(r["mismatch_type"]),
-                    csv_cell(r["column_name"]),
-                    csv_cell(r["key_json"]),
-                    csv_cell(r["source_value"]),
-                    csv_cell(r["target_value"]),
-                    "true" if r["is_sampled"] else "false",
-                ]
-            )
+            line = [
+                csv_cell(run_id),
+                csv_cell(r["mismatch_type"]),
+                csv_cell(r["column_name"]),
+                csv_cell(r["key_json"]),
+                csv_cell(r["source_value"]),
+                csv_cell(r["target_value"]),
+            ]
+            if measure:
+                d, pct = difference(r)
+                line += [csv_cell(d), csv_cell(None if pct is None else round(pct, 6))]
+            w.writerow([*line, "true" if r["is_sampled"] else "false"])
         yield buf.getvalue()
+
+
+def evidence_rows(evidence: dict) -> list[tuple[str, str, str]]:
+    """The run's evidence flattened to (side, item, value) for a CSV."""
+    out: list[tuple[str, str, str]] = []
+
+    def walk(side: str, prefix: str, v) -> None:
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(side, f"{prefix}.{k}" if prefix else k, x)
+        elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+            for i, x in enumerate(v, 1):
+                out.append((side, f"{prefix}[{i}]", x))
+        else:
+            out.append((side, prefix, "" if v is None else str(v)))
+
+    for key, value in evidence.items():
+        if isinstance(value, dict):
+            walk(key, "", value)
+        else:
+            out.append(("run", key, "" if value is None else str(value)))
+    return out
+
+
+def evidence_csv(run_id: str, evidence: dict) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(["run_id", "side", "item", "value"])
+    for side, item, value in evidence_rows(evidence):
+        w.writerow([csv_cell(run_id), csv_cell(side), csv_cell(item), csv_cell(value)])
+    return buf.getvalue()

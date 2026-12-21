@@ -167,12 +167,11 @@ def test_error_messages_never_echo_a_secret():
     assert "secret-value" not in str(e.value) and "secret-value" not in str(e.value.errors)
 
 
-def test_edit_without_secret_keeps_the_stored_one():
+def test_every_save_needs_the_secret():
+    # Unity Catalog refuses an update without it ("must include ... client_secret").
     form = {k: v for k, v in sp_form().items() if k != "client_secret"}
     with pytest.raises(FormErrors, match="client_secret"):
         validate(SQLSERVER, form)
-    clean = validate(SQLSERVER, form, keep_secrets=True)
-    assert "client_secret" not in create_request(SQLSERVER, "s", clean)["options"]
 
 
 @pytest.mark.parametrize("name", ["Sales", "1abc", "a-b", "", "a" * 64, "a;b"])
@@ -221,8 +220,8 @@ def test_public_view_round_trips_to_the_edit_form():
         "tenant_id": TENANT,
         "auth": "service_principal",
     }
-    # Editing with the shown values (plus the database) and no secret is valid.
-    assert validate(SQLSERVER, {**values, "database": "d"}, keep_secrets=True)
+    # The edit form is the shown values plus the database and the secret again.
+    assert validate(SQLSERVER, {**values, "database": "d", "client_secret": SECRET})
 
 
 def test_unmanaged_connections_are_listed_but_not_editable():

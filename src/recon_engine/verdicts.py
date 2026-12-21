@@ -23,7 +23,8 @@ NOT_COMPARED = "NOT_COMPARED"
 PASSED_WITH_LIMITS = "PASSED_WITH_LIMITS"
 ERROR = "ERROR"  # the run itself stopped with an exception (not a check verdict)
 
-ROW_LEVEL = ("missing_in_", "rows_mismatched", "column:")
+ROW_LEVEL = ("missing_in_", "rows_mismatched", "column:", "measure:", "unmatched_in_model")
+MEASURE_ENGINE = "measure_grid"
 TRAILING_SPACES = "trailing spaces not compared"
 SAMPLE = "detail is a sample"
 _RANK = {FAILED: 3, NOT_COMPARED: 2, PASSED_WITH_LIMITS: 1, PASSED: 0}
@@ -109,12 +110,68 @@ def legacy_run_status(status: str | None, engine: str | None, detail_complete: b
     return status
 
 
+def _n(v) -> str:
+    return "?" if v is None else f"{int(v):,}"
+
+
+def side_name(side: dict | None, fallback: str | None) -> str:
+    """A config side as a reader knows it: a table name, or the Power BI model's name."""
+    if isinstance(side, dict) and side.get("kind") == "powerbi_model":
+        names = [side.get("workspace_name"), side.get("dataset_name") or side.get("dataset_id")]
+        return "Power BI model " + " / ".join(n for n in names if n)
+    return str(fallback)
+
+
+def _measure_line(run: dict, config: dict) -> str:
+    """What a measure check compared: sides, grain, measures, the model's refresh and the
+    Delta version read for it, and that it is the consumption layer."""
+    import json
+
+    mc = config.get("measure_check") or {}
+    evidence = run.get("evidence")
+    if isinstance(evidence, str):
+        try:
+            evidence = json.loads(evidence)
+        except ValueError:
+            evidence = None
+    evidence = evidence if isinstance(evidence, dict) else {}
+    dims = [d.get("alias") for d in mc.get("dimensions") or []]
+    measures = [m.get("alias") for m in mc.get("measures") or []]
+    parts = [
+        "Measure check (consumption layer): "
+        f"{side_name(config.get('source'), run.get('source_table'))} vs"
+        f" {side_name(config.get('target'), run.get('target_table'))}",
+        f"{_n(run.get('source_rows'))} vs {_n(run.get('target_rows'))} grid rows at"
+        f" {' × '.join(dims) or 'the grand total'}",
+        "measures " + ", ".join(measures),
+    ]
+    for name in ("source", "target"):
+        side = evidence.get(name) or {}
+        refresh = (side.get("model_refresh") or {}).get("end_time")
+        if side.get("connector") == "powerbi":
+            parts.append(
+                f"model refreshed {str(refresh).replace('T', ' ')[:16]} UTC"
+                if refresh
+                else "model has no completed refresh"
+            )
+        elif side.get("delta_version") is not None:
+            text = f"Delta version {side['delta_version']}"
+            at = side.get("version_at_refresh")
+            if at is not None and at != side["delta_version"]:
+                text += f" (same rows as version {at}, current at the refresh)"
+            parts.append(text)
+    started = run.get("started_at")
+    if started:
+        parts.append(f"read {str(started).replace('T', ' ')[:16]} UTC")
+    return ", ".join(parts)
+
+
 def compared_line(run: dict, config: dict | None) -> str:
     """One line: what was compared, e.g. for a sign-off reader."""
     config = config if isinstance(config, dict) else {}
-
-    def n(v):
-        return "?" if v is None else f"{int(v):,}"
+    if run.get("engine") == MEASURE_ENGINE:
+        return _measure_line(run, config)
+    n = _n
 
     parts = [
         f"{run.get('source_table')} vs {run.get('target_table')}",

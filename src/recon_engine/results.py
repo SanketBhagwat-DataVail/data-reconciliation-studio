@@ -19,7 +19,7 @@ DDL = {
         warnings ARRAY<STRING>, status STRING, error_message STRING,
         source_table STRING, target_table STRING, source_version BIGINT,
         target_version BIGINT, source_rows BIGINT, target_rows BIGINT, engine_ref STRING,
-        detail_complete BOOLEAN, started_at TIMESTAMP, ended_at TIMESTAMP""",
+        detail_complete BOOLEAN, started_at TIMESTAMP, ended_at TIMESTAMP, evidence STRING""",
     "recon_check_result": """
         run_id STRING, check_name STRING, passed BOOLEAN, observed DOUBLE,
         limit_value DOUBLE, unit STRING, details STRING, written_at TIMESTAMP,
@@ -69,6 +69,8 @@ class RunSummary:
     engine_ref: str | None = None
     detail_complete: bool | None = None
     ended_at: datetime | None = None
+    # How each side was read (measure checks): queries, versions, refresh times. JSON.
+    evidence: str | None = None
 
 
 class ResultStore:
@@ -85,11 +87,26 @@ class ResultStore:
         )
         for name, cols in DDL.items():
             self.spark.sql(f"CREATE TABLE IF NOT EXISTS {self.table(name)} ({cols})")
-            # Columns added in later releases (e.g. verdicts) reach existing tables here.
+            self._add_new_columns(name, cols)
+
+    def _add_new_columns(self, name: str, cols: str, attempts: int = 5) -> None:
+        """Columns added in later releases (e.g. verdicts) reach existing tables here.
+        Runs that start together race to add them (DELTA_METADATA_CHANGED, seen in PB3),
+        so a failure is retried after looking again at what the table has."""
+        import time
+
+        for attempt in range(attempts):
             add = missing_columns(cols, self.spark.table(self.table(name)).columns)
-            if add:
-                spec = ", ".join(f"`{n}` {t}" for n, t in add)
+            if not add:
+                return
+            spec = ", ".join(f"`{n}` {t}" for n, t in add)
+            try:
                 self.spark.sql(f"ALTER TABLE {self.table(name)} ADD COLUMNS ({spec})")
+                return
+            except Exception:
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(2 + 3 * attempt)
 
     def _delete(self, name: str, run_id: str) -> None:
         self.spark.sql(
@@ -119,6 +136,7 @@ class ResultStore:
             s.detail_complete,
             s.started_at,
             s.ended_at,
+            s.evidence,
         )
         self.spark.createDataFrame([row], DDL["recon_run_summary"]).write.mode(
             "append"

@@ -57,8 +57,42 @@ export interface Definition {
   source_table: string;
   source_system: string;
   target_table: string;
+  target_system: string;
+  /** "measure": a measure check (Power BI); "rows": two tables row by row. */
+  kind: "rows" | "measure";
   engine: string;
   join_keys: string[];
+}
+
+export interface PowerBIConnection {
+  connection: string;
+  comment: string;
+}
+
+export interface NamedId {
+  id: string;
+  name: string;
+}
+
+export interface ModelColumn {
+  name: string;
+  type: string | null;
+  hidden: boolean;
+}
+
+export interface ModelMeasure {
+  name: string;
+  table: string | null;
+  type: string | null;
+  hidden: boolean;
+  format: string | null;
+  /** e.g. "year to date", from the DAX or the name; null for a plain measure. */
+  time_intelligence: string | null;
+}
+
+export interface ModelMeta {
+  tables: { name: string; hidden: boolean; columns: ModelColumn[] }[];
+  measures: ModelMeasure[];
 }
 
 export interface DefinitionListItem extends Definition {
@@ -110,6 +144,9 @@ export interface DifferenceRow {
   source_value: string | null;
   target_value: string | null;
   is_sampled: boolean;
+  /** Measure checks: target − source and its % of |source|, computed by the app. */
+  difference?: number | null;
+  difference_pct?: number | null;
 }
 
 export interface DifferenceFilter {
@@ -132,6 +169,54 @@ export function exportUrl(runId: string, f: DifferenceFilter) {
   return `/api/runs/${encodeURIComponent(runId)}/differences.csv${differencesQuery(f)}`;
 }
 
+export const evidenceUrl = (runId: string) =>
+  `/api/runs/${encodeURIComponent(runId)}/evidence.csv`;
+
+/** A measure check's grain and measures (PB5). */
+export interface MeasureInfo {
+  layer: "consumption";
+  source: string;
+  target: string;
+  dimensions: string[];
+  measures: { alias: string; source: string; target: string; abs_tol: number; rel_tol: number }[];
+  blank_equals_zero: boolean;
+}
+
+export interface Hotspots {
+  dimensions: {
+    dimension: string;
+    values: { value: string | null; cells: number; abs_difference: number | null }[];
+  }[];
+}
+
+/** How each side was read (runner evidence, PB3). Free-form beyond these fields. */
+export interface SideEvidence {
+  connector?: string;
+  table?: string;
+  query?: string;
+  queries?: string[];
+  connection?: string;
+  workspace_id?: string;
+  dataset_id?: string;
+  service_principal?: string | null;
+  model_refresh?: { end_time?: string; refresh_type?: string; later_refresh_failed?: boolean } | null;
+  delta_version?: number | null;
+  version_at_refresh?: number | null;
+  pinned_to_model_refresh?: string | null;
+  same_data_as_refresh_via?: string[];
+  pages?: number;
+  requests?: number;
+  rows?: number;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface Evidence {
+  run_as?: string;
+  source?: SideEvidence;
+  target?: SideEvidence;
+}
+
 export interface RunDetail {
   run: RunRow & {
     routing_reasons: string[] | null;
@@ -144,8 +229,10 @@ export interface RunDetail {
     config: unknown;
     /** One line: tables, rows, key, filters, Delta versions, read time, engine. */
     compared: string | null;
+    evidence: Evidence | string | null;
   };
   definition: Definition;
+  measure: MeasureInfo | null;
   checks: CheckRow[];
   differences: Differences;
   warnings: string[];
@@ -226,6 +313,76 @@ export interface VersionRow {
   created_at: string;
 }
 
+// ---------- connections (Phase 1b) ----------
+
+export interface ConnectionField {
+  key: string;
+  label: string;
+  kind: "text" | "number" | "guid" | "secret" | "choice" | "boolean";
+  required: boolean;
+  help: string;
+  default?: string;
+  choices?: { value: string; label: string }[];
+  show_if?: { field: string; equals: string };
+}
+
+export interface ConnectionTypeSchema {
+  key: string;
+  label: string;
+  description: string;
+  fields: ConnectionField[];
+  foreign_catalog: boolean;
+  test: string;
+  wizard: string;
+}
+
+export interface ConnectionView {
+  name: string;
+  type: string | null;
+  type_label: string;
+  managed: boolean;
+  owner: string | null;
+  comment: string | null;
+  created_at: number | null;
+  updated_at: number | null;
+  /** Non-secret values only; secrets are never sent back. */
+  values: Record<string, string>;
+  archived_at: string | null;
+  last_test: { at: string; ok: boolean; message: string } | null;
+  catalog?: string | null;
+}
+
+export interface ConnectionAccessRow {
+  principal: string;
+  privileges: { connection: string[]; catalog?: string[] };
+  /** Holds every "can compare" privilege. */
+  complete: boolean;
+  missing: string[];
+  owner: boolean;
+}
+
+export interface ConnectionAccess {
+  owner: string | null;
+  catalog: string | null;
+  items: ConnectionAccessRow[];
+}
+
+/** A connection the user can pick source tables from (its foreign catalog). */
+export interface WizardSource {
+  connection: string;
+  catalog: string;
+  type: string;
+  label: string;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  message: string;
+  /** What the test got through, in order, e.g. "Host name found". */
+  steps: string[];
+  seconds: number;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -268,6 +425,31 @@ export interface ScheduleIn {
 
 export const api = {
   me: () => get<{ user: string }>("/api/me"),
+  connectionsAccess: () => get<{ admin: boolean }>("/api/connections/access"),
+  connectionTypes: () => get<ConnectionTypeSchema[]>("/api/connection-types"),
+  connections: (archived: boolean) =>
+    get<{ items: ConnectionView[] }>(`/api/connections${archived ? "?archived=true" : ""}`),
+  connection: (name: string) =>
+    get<ConnectionView>(`/api/connections/${encodeURIComponent(name)}`),
+  createConnection: (body: { type: string; name: string; values: Record<string, unknown> }) =>
+    post<ConnectionView>("/api/connections", body),
+  updateConnection: (name: string, values: Record<string, unknown>) =>
+    put<ConnectionView>(`/api/connections/${encodeURIComponent(name)}`, { values }),
+  archiveConnection: (name: string, restore: boolean) =>
+    post<ConnectionView>(
+      `/api/connections/${encodeURIComponent(name)}/archive${restore ? "?restore=true" : ""}`,
+      {},
+    ),
+  connectionAccess: (name: string) =>
+    get<ConnectionAccess>(`/api/connections/${encodeURIComponent(name)}/access`),
+  changeConnectionAccess: (name: string, principal: string, grant: boolean) =>
+    post<ConnectionAccess>(`/api/connections/${encodeURIComponent(name)}/access`, {
+      principal,
+      grant,
+    }),
+  wizardSources: () => get<{ items: WizardSource[] }>("/api/wizard/sources"),
+  testConnection: (name: string) =>
+    post<ConnectionTestResult>(`/api/connections/${encodeURIComponent(name)}/test`, {}),
   definitions: () =>
     get<{ definitions: DefinitionListItem[]; warnings: string[] }>("/api/definitions"),
   definition: (id: string) =>
@@ -284,12 +466,30 @@ export const api = {
   cancelRun: (runId: string) =>
     post<{ run_id: string }>(`/api/runs/${encodeURIComponent(runId)}/cancel`, {}),
   putSchedule: (id: string, body: ScheduleIn) =>
-    put<{ schedule: Schedule }>(`${defPath(id)}/schedule`, body),
+    put<{ schedule: Schedule; warning?: string | null }>(`${defPath(id)}/schedule`, body),
   deleteSchedule: (id: string) => del<{ schedule: null }>(`${defPath(id)}/schedule`),
   run: (runId: string) => get<RunDetail>(`/api/runs/${encodeURIComponent(runId)}`),
+  hotspots: (runId: string, f: DifferenceFilter) =>
+    get<Hotspots>(`/api/runs/${encodeURIComponent(runId)}/hotspots${differencesQuery(f)}`),
   differences: (runId: string, f: DifferenceFilter, offset: number, limit: number) =>
     get<{ rows: DifferenceRow[]; total: number | null; offset: number; limit: number }>(
       `/api/runs/${encodeURIComponent(runId)}/differences${differencesQuery(f, { offset, limit })}`,
+    ),
+  powerbiConnections: () => get<{ items: PowerBIConnection[] }>("/api/powerbi/connections"),
+  powerbiWorkspaces: (conn: string) =>
+    get<{ items: NamedId[] }>(`/api/powerbi/${encodeURIComponent(conn)}/workspaces`),
+  powerbiModels: (conn: string, ws: string) =>
+    get<{ items: NamedId[] }>(
+      `/api/powerbi/${encodeURIComponent(conn)}/workspaces/${encodeURIComponent(ws)}/models`,
+    ),
+  powerbiMeta: (conn: string, ws: string, ds: string) =>
+    get<ModelMeta>(
+      `/api/powerbi/${encodeURIComponent(conn)}/workspaces/${encodeURIComponent(ws)}` +
+        `/models/${encodeURIComponent(ds)}/meta`,
+    ),
+  columns: (table: string) =>
+    get<{ items: { name: string; type: string }[] }>(
+      `/api/uc/columns?table=${encodeURIComponent(table)}`,
     ),
   catalogs: () => get<{ items: string[] }>("/api/uc/catalogs"),
   schemas: (catalog: string) =>

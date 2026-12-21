@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, ApiError, type Schedule } from "./api";
-import { when } from "./ui";
+import { Button, Card, Field, Icon, Notice, SearchPicker, Select, when } from "./ui";
 
 // ---------- cron <-> simple form ----------
 
@@ -98,12 +98,16 @@ export function SchedulePanel(props: {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Advice from the last save, e.g. too many Power BI requests at one start time (PB6).
+  const [warning, setWarning] = useState<string | null>(null);
 
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
+    setWarning(null);
     try {
-      await fn();
+      const r = await fn();
+      setWarning((r as { warning?: string | null } | null)?.warning ?? null);
       setEditing(false);
       props.onChange();
     } catch (e) {
@@ -115,57 +119,104 @@ export function SchedulePanel(props: {
 
   if (editing)
     return (
-      <ScheduleForm
-        initial={s}
-        user={props.user}
-        busy={busy}
-        error={error}
-        onCancel={() => {
-          setEditing(false);
-          setError(null);
-        }}
-        onSave={(body) => act(() => api.putSchedule(props.definitionId, body))}
-      />
+      <Card title={s ? "Change the schedule" : "Set a schedule"} className="section">
+        <ScheduleForm
+          initial={s}
+          user={props.user}
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            setEditing(false);
+            setError(null);
+          }}
+          onSave={(body) => act(() => api.putSchedule(props.definitionId, body))}
+        />
+      </Card>
     );
 
   if (!s)
     return (
-      <div className="panel">
-        <p>
+      <Card
+        title="Schedule"
+        className="section"
+        actions={<Button onClick={() => setEditing(true)}>Set a schedule</Button>}
+      >
+        <p className="sub">
           Not scheduled. A schedule runs the latest version automatically and emails the people you
           choose when a run fails a check or stops with an error.
         </p>
-        <button className="btn" onClick={() => setEditing(true)}>
-          Set a schedule
-        </button>
-      </div>
+      </Card>
     );
 
   return (
-    <div className="panel">
-      <dl className="facts compact">
+    <Card
+      title="Schedule"
+      className="section"
+      actions={
+        <>
+          <Button disabled={busy} onClick={() => setEditing(true)}>
+            Change
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              act(() =>
+                api.putSchedule(props.definitionId, {
+                  cron: s.cron,
+                  timezone: s.timezone,
+                  notify: s.notify,
+                  paused: !s.paused,
+                }),
+              )
+            }
+          >
+            {s.paused ? "Resume" : "Pause"}
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm("Remove this schedule? Past runs stay in the history."))
+                act(() => api.deleteSchedule(props.definitionId));
+            }}
+          >
+            Remove
+          </Button>
+        </>
+      }
+    >
+      {warning && <Notice tone="warning">{warning}</Notice>}
+      {error && (
+        <Notice tone="error" title="The schedule was not changed">
+          {error}
+        </Notice>
+      )}
+      <dl className="facts plain-facts">
         <div>
           <dt>When</dt>
           <dd>
             {describeCron(s.cron, s.timezone)}{" "}
-            {s.paused && <span className="badge warn">Paused</span>}
-          </dd>
-        </div>
-        <div>
-          <dt>Runs</dt>
-          <dd>
-            v{s.version}
-            {s.version !== props.latestVersion && (
-              <span className="hint inline">
-                {" "}
-                (not the latest; save the schedule again to use v{props.latestVersion})
+            {s.paused && (
+              <span className="badge muted">
+                <Icon name="none" /> Paused
               </span>
             )}
           </dd>
         </div>
         <div>
-          <dt>Emails on failure</dt>
-          <dd>{s.notify.join(", ")}</dd>
+          <dt>Runs</dt>
+          <dd>
+            Version {s.version}
+            {s.version !== props.latestVersion && (
+              <div className="hint">
+                Not the latest. Save the schedule again to use version {props.latestVersion}.
+              </div>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Emails when a run fails</dt>
+          <dd>{s.notify.join(", ") || "Nobody"}</dd>
         </div>
         <div>
           <dt>Last changed</dt>
@@ -174,43 +225,7 @@ export function SchedulePanel(props: {
           </dd>
         </div>
       </dl>
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="actions">
-        <button className="btn" disabled={busy} onClick={() => setEditing(true)}>
-          Change
-        </button>
-        <button
-          className="btn"
-          disabled={busy}
-          onClick={() =>
-            act(() =>
-              api.putSchedule(props.definitionId, {
-                cron: s.cron,
-                timezone: s.timezone,
-                notify: s.notify,
-                paused: !s.paused,
-              }),
-            )
-          }
-        >
-          {s.paused ? "Resume" : "Pause"}
-        </button>
-        <button
-          className="btn"
-          disabled={busy}
-          onClick={() => {
-            if (window.confirm("Remove this schedule? Past runs stay in the history."))
-              act(() => api.deleteSchedule(props.definitionId));
-          }}
-        >
-          Remove
-        </button>
-      </div>
-    </div>
+    </Card>
   );
 }
 
@@ -228,23 +243,14 @@ function ScheduleForm(props: {
   );
   const [tz, setTz] = useState(init?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [notify, setNotify] = useState((init?.notify ?? (props.user ? [props.user] : [])).join(", "));
-  const zones = timeZones();
+  // The saved zone stays in the list even when this browser doesn't know its name.
+  const zones = [...new Set([...timeZones(), tz])].map((z) => ({ value: z, label: z }));
   const set = (patch: Partial<CronForm>) => setF({ ...f, ...patch });
   const cron = toCron(f);
-  const timeInput = (
-    <input
-      type="time"
-      value={`${pad(f.hour)}:${pad(f.minute)}`}
-      onChange={(e) => {
-        const [h, m] = e.target.value.split(":").map(Number);
-        if (!isNaN(h) && !isNaN(m)) set({ hour: h, minute: m });
-      }}
-    />
-  );
 
   return (
     <form
-      className="panel form"
+      className="narrow-form"
       onSubmit={(e) => {
         e.preventDefault();
         props.onSave({
@@ -255,19 +261,17 @@ function ScheduleForm(props: {
         });
       }}
     >
-      <label>
-        Repeat
-        <select value={f.freq} onChange={(e) => set({ freq: e.target.value as Freq })}>
+      <Field label="Repeat">
+        <Select value={f.freq} onChange={(e) => set({ freq: e.target.value as Freq })}>
           <option value="hourly">Every hour</option>
           <option value="daily">Every day</option>
           <option value="weekdays">Monday to Friday</option>
           <option value="weekly">Once a week</option>
           <option value="custom">Custom (Quartz cron)</option>
-        </select>
-      </label>
+        </Select>
+      </Field>
       {f.freq === "hourly" && (
-        <label>
-          Minute past the hour
+        <Field label="Minute past the hour">
           <input
             type="number"
             min={0}
@@ -275,70 +279,69 @@ function ScheduleForm(props: {
             value={f.minute}
             onChange={(e) => set({ minute: Math.max(0, Math.min(59, Number(e.target.value))) })}
           />
-        </label>
+        </Field>
       )}
       {f.freq === "weekly" && (
-        <label>
-          Day
-          <select value={f.day} onChange={(e) => set({ day: e.target.value })}>
+        <Field label="Day">
+          <Select value={f.day} onChange={(e) => set({ day: e.target.value })}>
             {DAYS.map((d) => (
               <option key={d} value={d}>
                 {DAY_NAMES[d]}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
       )}
       {(f.freq === "daily" || f.freq === "weekdays" || f.freq === "weekly") && (
-        <label>Time {timeInput}</label>
+        <Field label="Time">
+          <input
+            type="time"
+            value={`${pad(f.hour)}:${pad(f.minute)}`}
+            onChange={(e) => {
+              const [h, m] = e.target.value.split(":").map(Number);
+              if (!isNaN(h) && !isNaN(m)) set({ hour: h, minute: m });
+            }}
+          />
+        </Field>
       )}
       {f.freq === "custom" && (
-        <label>
-          Quartz cron expression
+        <Field
+          label="Quartz cron expression"
+          help="Six fields: seconds, minutes, hours, day of month, month, day of week."
+        >
           <input
             className="mono"
             value={f.custom}
             placeholder="0 0 6 * * ?"
             onChange={(e) => set({ custom: e.target.value })}
           />
-          <span className="hint">
-            Six fields: seconds, minutes, hours, day of month, month, day of week.
-          </span>
-        </label>
+        </Field>
       )}
-      <label>
-        Time zone
-        <select value={tz} onChange={(e) => setTz(e.target.value)}>
-          {zones.map((z) => (
-            <option key={z} value={z}>
-              {z}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Email when a run fails
+      <Field label="Time zone">
+        <SearchPicker label="Time zone" options={zones} value={tz} onChange={setTz} />
+      </Field>
+      <Field
+        label="Email when a run fails"
+        help="Separate addresses with commas. Sent when a check fails or the run stops with an error."
+      >
         <input value={notify} onChange={(e) => setNotify(e.target.value)} />
-        <span className="hint">
-          Separate addresses with commas. Sent when a check fails or the run stops with an error.
-        </span>
-      </label>
+      </Field>
       {props.error && (
-        <p className="error-text" role="alert">
+        <Notice tone="error" title="The schedule was not saved">
           {props.error}
-        </p>
+        </Notice>
       )}
       <div className="actions">
-        <button className="btn primary" type="submit" disabled={props.busy || !cron}>
+        <Button variant="primary" type="submit" disabled={props.busy || !cron}>
           {props.busy ? "Saving…" : "Save schedule"}
-        </button>
-        <button className="btn" type="button" onClick={props.onCancel} disabled={props.busy}>
+        </Button>
+        <Button onClick={props.onCancel} disabled={props.busy}>
           Cancel
-        </button>
+        </Button>
       </div>
-      <p className="hint">
+      <p className="hint after-actions">
         The schedule runs the latest version. Before saving, the app checks again that you can read
-        both tables.
+        both sides.
       </p>
     </form>
   );

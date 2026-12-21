@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -32,8 +33,8 @@ from recon_engine.governance import HIDDEN
 from . import checks_sql as sqlc
 from . import investigate as inv
 from . import runner_jobs as rj
-from .access import AccessCache, is_results_denied, probe_sql, readable_tables
-from .runs import VersionIndex, attach, runs_query, tables_to_check
+from .access import AccessCache, is_results_denied, probe_for, readable_tables
+from .runs import VersionIndex, attach, connections_of, runs_query, side_label, tables_to_check
 from .settings import APP_ROOT, Settings, load
 from .store import Store, TokenSource, make_pool
 from .warehouse import SqlError, Warehouse
@@ -213,7 +214,7 @@ def visible(ctx: UserCtx, warnings: list[str]) -> list[dict]:
     defs = ctx.s.store.list_definitions()
     tables = {t for d in defs for t in tables_to_check(d["config"])}
     ok = readable_tables(
-        ctx.user, tables, lambda t: ctx.wh.query(probe_sql(t)), ctx.s.access, warnings
+        ctx.user, tables, lambda t: ctx.wh.query(probe_for(t)), ctx.s.access, warnings
     )
     return [d for d in defs if set(tables_to_check(d["config"])) <= ok]
 
@@ -228,6 +229,10 @@ def load_runs(ctx: UserCtx, defs: list[dict]) -> tuple[VersionIndex, list[dict]]
     return index, [r for r in runs if r["definition_id"] in ids]
 
 
+def _system(ref: dict) -> str:
+    return "powerbi" if ref.get("kind") == "powerbi_model" else ref.get("system", "databricks")
+
+
 def definition_out(d: dict) -> dict:
     c = d["config"]
     return {
@@ -239,10 +244,12 @@ def definition_out(d: dict) -> dict:
         "version": d["version"],
         "version_created_at": d["version_created_at"].isoformat(),
         "config_version_id": d["config_version_id"],
-        "source_table": ".".join(c["source"][k] for k in ("catalog", "schema", "table")),
-        "source_system": c["source"].get("system", "databricks"),
-        "target_table": ".".join(c["target"][k] for k in ("catalog", "schema", "table")),
-        "engine": c.get("engine", "auto"),
+        "source_table": side_label(c["source"]),
+        "source_system": _system(c["source"]),
+        "target_table": side_label(c["target"]),
+        "target_system": _system(c["target"]),
+        "kind": "measure" if c.get("measure_check") else "rows",
+        "engine": "measure_grid" if c.get("measure_check") else c.get("engine", "auto"),
         "join_keys": c.get("join_keys", []),
     }
 
@@ -250,6 +257,300 @@ def definition_out(d: dict) -> dict:
 @app.get("/api/me")
 def me(ctx: User) -> dict:
     return {"user": ctx.user}
+
+
+# ---------- connections (Phase 1b, C2) ----------
+# Every change runs as the signed-in admin; Unity Catalog checks their privileges.
+
+
+def _connection_admin(ctx: UserCtx) -> None:
+    from .connections import is_connection_admin
+
+    me = ctx.wh.client.current_user.me()
+    groups = [g.display for g in (me.groups or []) if g.display]
+    if not is_connection_admin(groups, ctx.s.settings.connection_admins_group):
+        raise HTTPException(
+            403,
+            "The Connections screen is for workspace admins and members of"
+            f" {ctx.s.settings.connection_admins_group}.",
+        )
+
+
+class ConnectionIn(BaseModel):
+    type: str | None = None  # on create
+    name: str | None = None  # on create
+    values: dict
+
+
+def _plain(e: Exception, action: str, secrets: list[str], owner: str | None = None):
+    from .connections import plain_error
+
+    p = plain_error(e, action, secrets, owner)
+    return HTTPException(p.status, p.message)
+
+
+@app.get("/api/connections/access")
+def connections_access(ctx: User) -> dict:
+    try:
+        _connection_admin(ctx)
+        return {"admin": True}
+    except HTTPException:
+        return {"admin": False}
+
+
+@app.get("/api/connections")
+def list_connections(ctx: User, archived: bool = False) -> dict:
+    from .connections import merge
+
+    _connection_admin(ctx)
+    infos = [c.as_dict() for c in ctx.wh.client.connections.list()]
+    return {"items": merge(infos, ctx.s.store.connection_meta(), archived)}
+
+
+def _connection_info(ctx: UserCtx, name: str) -> dict:
+    from databricks.sdk.errors import NotFound
+
+    try:
+        return ctx.wh.client.connections.get(name).as_dict()
+    except NotFound as e:
+        raise HTTPException(404, f"No connection named {name}") from e
+
+
+@app.get("/api/connections/{name}")
+def get_connection(name: str, ctx: User) -> dict:
+    from databricks.sdk.errors import NotFound
+
+    from .connections import merge
+
+    _connection_admin(ctx)
+    view = merge([_connection_info(ctx, name)], ctx.s.store.connection_meta(), True)[0]
+    if view["type"] == "sqlserver":
+        try:
+            cat = ctx.wh.client.catalogs.get(name)
+            view["values"]["database"] = (cat.options or {}).get("database", "")
+            view["catalog"] = cat.name
+        except NotFound:
+            view["catalog"] = None
+    return view
+
+
+@app.post("/api/connections")
+def create_connection(body: ConnectionIn, ctx: User) -> dict:
+    from databricks.sdk.service.catalog import ConnectionType as UcType
+
+    from . import connection_types as ct
+    from .connections import audit_values, secrets_of
+
+    _connection_admin(ctx)
+    try:
+        ctype = ct.get_type(body.type or "")
+        name = ct.check_name(body.name or "")
+        clean = ct.validate(ctype, body.values)
+    except ct.FormErrors as e:
+        raise HTTPException(400, {"message": "Check the form.", "errors": e.errors}) from e
+    secrets = secrets_of(ctype, clean)
+    req = ct.create_request(ctype, name, clean)
+    details = {"type": ctype.key, "values": audit_values(ctype, clean)}
+    ws = ctx.wh.client
+    try:
+        ws.connections.create(
+            name=name,
+            connection_type=UcType(req["connection_type"]),
+            options=req["options"],
+            comment=req["comment"],
+        )
+    except DatabricksError as e:
+        err = _plain(e, "add", secrets)
+        ctx.s.store.record(
+            ctx.user, "connection.refused", "connection", name, {**details, "reason": err.detail}
+        )
+        raise err from e
+    if ctype.foreign_catalog:
+        cat = ct.catalog_request(ctype, name, clean)
+        try:
+            ws.catalogs.create(
+                name=cat["name"],
+                connection_name=cat["connection_name"],
+                options=cat["options"],
+                comment=cat["comment"],
+            )
+        except DatabricksError as e:
+            # No half-made objects: remove the connection again.
+            try:
+                ws.connections.delete(name)
+            except DatabricksError:
+                log.warning("could not remove connection %s after a catalog failure", name)
+            err = _plain(e, "add", secrets)
+            ctx.s.store.record(
+                ctx.user,
+                "connection.refused",
+                "connection",
+                name,
+                {**details, "reason": err.detail},
+            )
+            raise err from e
+    ctx.s.store.connection_changed(name, ctype.key, ctx.user, "connection.create", details)
+    return get_connection(name, ctx)
+
+
+@app.put("/api/connections/{name}")
+def update_connection(name: str, body: ConnectionIn, ctx: User) -> dict:
+    """Edit, including rotating a secret: Unity Catalog needs the secrets with every
+    change, so the form always carries them."""
+    from . import connection_types as ct
+    from .connections import audit_values, secrets_of
+
+    _connection_admin(ctx)
+    info = _connection_info(ctx, name)
+    ctype = ct.type_of(info)
+    if ctype is None:
+        raise HTTPException(
+            400, "This connection isn't managed by the app; change it in Catalog Explorer."
+        )
+    try:
+        clean = ct.validate(ctype, body.values)
+    except ct.FormErrors as e:
+        raise HTTPException(400, {"message": "Check the form.", "errors": e.errors}) from e
+    secrets = secrets_of(ctype, clean)
+    details = {"type": ctype.key, "values": audit_values(ctype, clean)}
+    ws = ctx.wh.client
+    try:
+        ws.connections.update(name, options=ct.uc_options(ctype, clean))
+        if ctype.foreign_catalog:
+            cat = ws.catalogs.get(name)
+            if (cat.options or {}).get("database") != clean["database"]:
+                ws.catalogs.update(name, options={"database": clean["database"]})
+    except DatabricksError as e:
+        err = _plain(e, "change", secrets, info.get("owner"))
+        ctx.s.store.record(
+            ctx.user, "connection.refused", "connection", name, {**details, "reason": err.detail}
+        )
+        raise err from e
+    ctx.s.store.connection_changed(name, ctype.key, ctx.user, "connection.update", details)
+    return get_connection(name, ctx)
+
+
+@app.post("/api/connections/{name}/archive")
+def archive_connection(name: str, ctx: User, restore: bool = False) -> dict:
+    """Archived connections leave the wizard's list (C4); the UC connection and its
+    grants stay, so existing checks keep running until they are changed."""
+    _connection_admin(ctx)
+    _connection_info(ctx, name)
+    action = "connection.restore" if restore else "connection.archive"
+    ctx.s.store.connection_changed(name, None, ctx.user, action, {}, archived=not restore)
+    return get_connection(name, ctx)
+
+
+@app.post("/api/connections/{name}/test")
+def test_connection(name: str, ctx: User) -> dict:
+    """Run the type's probe as the signed-in admin (C3), keep the result, audit it."""
+    from . import connection_test
+    from . import connection_types as ct
+
+    _connection_admin(ctx)
+    view = get_connection(name, ctx)
+    ctype = ct.type_of(_connection_info(ctx, name))
+    if ctype is None:
+        raise HTTPException(
+            400, "This connection isn't managed by the app, so the app can't test it."
+        )
+    if ctype.foreign_catalog and not view.get("catalog"):
+        result = connection_test.TestResult(
+            False, "The connection has no catalog. Save it again to create one."
+        )
+    else:
+        result = connection_test.run(ctype.key, name, view["values"], ctx.wh.query)
+    ctx.s.store.connection_tested(
+        name, ctype.key, ctx.user, result.ok, result.message, result.to_dict()
+    )
+    return result.to_dict()
+
+
+# ---------- who can use a connection (C4) ----------
+
+
+def _connection_access(ctx: UserCtx, name: str) -> tuple[dict, object, bool]:
+    from . import connection_types as ct
+
+    _connection_admin(ctx)
+    info = _connection_info(ctx, name)
+    ctype = ct.type_of(info)
+    if ctype is None:
+        raise HTTPException(
+            400, "This connection isn't managed by the app; manage its access in Catalog Explorer."
+        )
+    has_catalog = False
+    if ctype.foreign_catalog:
+        from databricks.sdk.errors import NotFound
+
+        try:
+            ctx.wh.client.catalogs.get(name)
+            has_catalog = True
+        except NotFound:
+            pass
+    return info, ctype, has_catalog
+
+
+@app.get("/api/connections/{name}/access")
+def get_connection_access(name: str, ctx: User) -> dict:
+    from .connection_access import access_rows, grants_from_show, show_statements
+
+    info, ctype, has_catalog = _connection_access(ctx, name)
+    show_conn, show_cat = show_statements(name, has_catalog)
+    try:
+        conn = grants_from_show(ctx.wh.query(show_conn), "CONNECTION")
+        cat = grants_from_show(ctx.wh.query(show_cat), "CATALOG") if show_cat else None
+    except SqlError as e:
+        raise _plain(e, "read the access of", [], info.get("owner")) from e
+    return {
+        "owner": info.get("owner"),
+        "catalog": name if has_catalog else None,
+        "items": access_rows(conn, cat, info.get("owner")),
+    }
+
+
+class AccessIn(BaseModel):
+    principal: str
+    grant: bool = True  # false: revoke
+
+
+@app.post("/api/connections/{name}/access")
+def change_connection_access(name: str, body: AccessIn, ctx: User) -> dict:
+    """Grant or revoke "can compare" (connection_access) as the signed-in admin."""
+    from .connection_access import change_statements, check_principal
+
+    info, ctype, has_catalog = _connection_access(ctx, name)
+    try:
+        principal = check_principal(body.principal)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    statements = change_statements(name, principal, body.grant, has_catalog)
+    action = "connection.grant" if body.grant else "connection.revoke"
+    details = {"principal": principal, "catalog": name if has_catalog else None}
+    done = 0
+    try:
+        for sql in statements:
+            ctx.wh.query(sql)
+            done += 1
+    except SqlError as e:
+        if done and body.grant:
+            # All or nothing: take the connection grant back.
+            try:
+                ctx.wh.query(change_statements(name, principal, False, False)[0])
+            except SqlError:
+                log.warning("could not undo USE CONNECTION for %s on %s", principal, name)
+        err = _plain(e, "change the access of", [], info.get("owner"))
+        low = str(e).lower()
+        if "principal" in low and ("not" in low or "exist" in low):
+            err = HTTPException(
+                400, f"There's no user, group or service principal named {principal}."
+            )
+        ctx.s.store.record(
+            ctx.user, f"{action}.refused", "connection", name, {**details, "reason": err.detail}
+        )
+        raise err from e
+    ctx.s.store.record(ctx.user, action, "connection", name, details)
+    return get_connection_access(name, ctx)
 
 
 @app.get("/api/connection-types")
@@ -383,6 +684,7 @@ def get_run(run_id: str, ctx: User) -> dict:
         {"run_id": run_id},
     )
     run["config"] = parse_json(run.pop("config_json", None))
+    run["evidence"] = parse_json(run.get("evidence"))
     config = run["config"] if isinstance(run["config"], dict) else {}
     groups = inv.groups(mismatches, checks)
     complete = inv.overall_complete(run.get("detail_complete"), groups)
@@ -401,6 +703,7 @@ def get_run(run_id: str, ctx: User) -> dict:
     return {
         "run": {**run, "definition_id": ref.definition_id, "version": ref.version},
         "definition": definition_out(definition),
+        "measure": _measure_out(config, run),
         "checks": checks,
         "differences": {
             "groups": groups,
@@ -416,6 +719,34 @@ def get_run(run_id: str, ctx: User) -> dict:
         },
         "warnings": warnings,
     }
+
+
+def _measure_out(config: dict, run: dict) -> dict | None:
+    """A measure check's grain and measures, with each side named, for the run page."""
+    mc = config.get("measure_check")
+    if not mc:
+        return None
+    return {
+        "layer": "consumption",
+        "source": vd.side_name(config.get("source"), run.get("source_table")),
+        "target": vd.side_name(config.get("target"), run.get("target_table")),
+        "dimensions": [d["alias"] for d in mc.get("dimensions") or []],
+        "measures": [
+            {
+                "alias": m["alias"],
+                "source": m["source"],
+                "target": m["target"],
+                "abs_tol": m.get("abs_tol", 0),
+                "rel_tol": m.get("rel_tol", 0),
+            }
+            for m in mc.get("measures") or []
+        ],
+        "blank_equals_zero": mc.get("blank_equals_zero", True),
+    }
+
+
+def _is_measure_run(run: dict) -> bool:
+    return run.get("engine") == inv.MEASURE_ENGINE
 
 
 def _filters(mismatch_type: str | None, column: str | None, key: str | None):
@@ -444,11 +775,20 @@ def run_differences(
         inv.page_sql(ctx.s.settings.results_table("recon_mismatch"), where, limit, offset),
         {"run_id": run_id, **params},
     )
+    # Stored differences hold data values (masked or hidden as the user's grants say):
+    # who looked at which, with what filter, is recorded (PB6).
+    ctx.s.store.record(
+        ctx.user,
+        "run.differences",
+        "run",
+        str(run_id),
+        {"type": type, "column": column, "key": key, "offset": offset, "rows": len(rows)},
+    )
     total = rows[0]["total"] if rows else None
     if total is None and offset == 0:
         total = 0
     return {
-        "rows": [{k: v for k, v in r.items() if k != "total"} for r in rows],
+        "rows": inv.with_difference([{k: v for k, v in r.items() if k != "total"} for r in rows]),
         "total": total,
         "offset": offset,
         "limit": limit,
@@ -464,7 +804,7 @@ def export_differences(
     key: str | None = None,
 ):
     """The filtered stored differences as CSV (values as stored: masked columns hashed)."""
-    visible_run(ctx, run_id, [])
+    run, _, _ = visible_run(ctx, run_id, [])
     where, params = _filters(type, column, key)
     table = ctx.s.settings.results_table("recon_mismatch")
     args = {"run_id": run_id, **params}
@@ -490,7 +830,7 @@ def export_differences(
     )
     name = f"recon-run-{run_id}-differences.csv"
     return StreamingResponse(
-        inv.csv_chunks(str(run_id), pages()),
+        inv.csv_chunks(str(run_id), pages(), measure=_is_measure_run(run)),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{name}"',
@@ -501,22 +841,174 @@ def export_differences(
     )
 
 
+@app.get("/api/runs/{run_id}/hotspots")
+def run_hotspots(
+    run_id: str,
+    ctx: User,
+    type: str | None = None,
+    column: str | None = None,
+    key: str | None = None,
+) -> dict:
+    """Measure checks: per dimension, the values with the most differing cells."""
+    run, _, _ = visible_run(ctx, run_id, [])
+    if not _is_measure_run(run):
+        raise HTTPException(400, "hotspots by dimension are for measure checks")
+    where, params = _filters(type, column, key)
+    rows = ctx.wh.query(
+        inv.hotspots_sql(ctx.s.settings.results_table("recon_mismatch"), where),
+        {"run_id": run_id, **params},
+    )
+    ctx.s.store.record(
+        ctx.user,
+        "run.differences",
+        "run",
+        str(run_id),
+        {"view": "hotspots", "type": type, "column": column, "rows": len(rows)},
+    )
+    return {"dimensions": inv.hotspot_groups(rows)}
+
+
+@app.get("/api/runs/{run_id}/evidence.csv")
+def export_evidence(run_id: str, ctx: User):
+    """How each side was read (queries, identities, refresh, versions, times), as CSV."""
+    run, _, _ = visible_run(ctx, run_id, [])
+    evidence = parse_json(run.get("evidence"))
+    if not isinstance(evidence, dict):
+        raise HTTPException(404, "this run has no evidence recorded")
+    ctx.s.store.record(ctx.user, "run.export", "run", str(run_id), {"what": "evidence"})
+    return StreamingResponse(
+        iter([inv.evidence_csv(str(run_id), evidence)]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="recon-run-{run_id}-evidence.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 # ---------- configuration wizard (M4) ----------
+
+
+def _user_catalogs(ctx: UserCtx) -> list[dict]:
+    """Catalogs the user holds a privilege on, with their kind (foreign or not), read
+    from the REST answer as is: the SDK drops `securable_kind`."""
+    out: list[dict] = []
+    query: dict = {"include_browse": "false"}
+    while True:
+        resp = ctx.wh.client.api_client.do("GET", "/api/2.1/unity-catalog/catalogs", query=query)
+        out += resp.get("catalogs") or []
+        if not resp.get("next_page_token"):
+            return out
+        query["page_token"] = resp["next_page_token"]
 
 
 @app.get("/api/uc/catalogs")
 def uc_catalogs(ctx: User) -> dict:
-    return {"items": sqlc.list_catalogs(ctx.wh)}
+    """Catalogs of Databricks tables. Foreign catalogs are picked through their
+    connection (`/api/wizard/sources`), so a config says where a table lives."""
+    from .connection_access import databricks_catalogs
+
+    return {"items": databricks_catalogs(_user_catalogs(ctx))}
+
+
+@app.get("/api/wizard/sources")
+def wizard_sources(ctx: User) -> dict:
+    """Connections the user can pick source tables from (C4)."""
+    from .connection_access import wizard_sources as sources
+
+    return {"items": sources(_user_catalogs(ctx), ctx.s.store.connection_meta())}
 
 
 @app.get("/api/uc/schemas")
 def uc_schemas(catalog: str, ctx: User) -> dict:
-    return {"items": _bad_ident(lambda: sqlc.list_schemas(ctx.wh, catalog))}
+    from .connection_test import SYSTEM_SCHEMAS
+
+    items = _bad_ident(lambda: sqlc.list_schemas(ctx.wh, catalog))
+    foreign = {c["name"] for c in _user_catalogs(ctx) if c.get("catalog_type") == "FOREIGN_CATALOG"}
+    if catalog in foreign:  # SQL Server's own schemas (sys, db_owner, ...) hold no data
+        items = [s for s in items if s.lower() not in SYSTEM_SCHEMAS]
+    return {"items": items}
 
 
 @app.get("/api/uc/tables")
 def uc_tables(catalog: str, schema: str, ctx: User) -> dict:
     return {"items": _bad_ident(lambda: sqlc.list_tables(ctx.wh, catalog, schema))}
+
+
+# ---------- Power BI model sides (PB4) ----------
+
+_GUID = re.compile(r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
+
+
+def _pbi(ctx: UserCtx, connection: str, *ids: str):
+    """A Power BI client on a managed, active Power BI connection, as the user."""
+    from . import powerbi_side as pbs
+
+    if any(not _GUID.match(i) for i in ids):
+        raise HTTPException(400, "not a Power BI id")
+    m = ctx.s.store.connection_meta().get(connection) or {}
+    if m.get("type") != pbs.POWERBI_TYPE or m.get("archived_at"):
+        raise HTTPException(404, f"No active Power BI connection named {connection}")
+    try:
+        return pbs.client(ctx.wh, connection)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+def _audit_use(ctx: UserCtx, connection: str, what: str, **ids: str) -> None:
+    """Power BI reached through a connection by the app, as this user (PB6)."""
+    ctx.s.store.record(ctx.user, "connection.use", "connection", connection, {"what": what, **ids})
+
+
+def _pbi_call(fn):
+    from recon_engine.connectors.powerbi import PowerBIError
+
+    from . import powerbi_side as pbs
+
+    try:
+        return fn()
+    except (PowerBIError, SqlError, KeyError, IndexError) as e:
+        msg = pbs.plain_error(e)
+        raise HTTPException(403 if "can't use this connection" in msg else 502, msg) from e
+
+
+@app.get("/api/powerbi/connections")
+def powerbi_connections(ctx: User) -> dict:
+    """Power BI connections for the wizard. Using one still needs USE CONNECTION."""
+    from . import powerbi_side as pbs
+
+    infos = [c.as_dict() for c in ctx.wh.client.connections.list()]
+    return {"items": pbs.powerbi_connections(infos, ctx.s.store.connection_meta())}
+
+
+@app.get("/api/powerbi/{connection}/workspaces")
+def powerbi_workspaces(connection: str, ctx: User) -> dict:
+    from . import powerbi_side as pbs
+
+    c = _pbi(ctx, connection)
+    _audit_use(ctx, connection, "list workspaces")
+    return {"items": _pbi_call(lambda: pbs.workspaces(c))}
+
+
+@app.get("/api/powerbi/{connection}/workspaces/{workspace_id}/models")
+def powerbi_models(connection: str, workspace_id: str, ctx: User) -> dict:
+    from . import powerbi_side as pbs
+
+    c = _pbi(ctx, connection, workspace_id)
+    _audit_use(ctx, connection, "list models", workspace_id=workspace_id)
+    return {"items": _pbi_call(lambda: pbs.models(c, workspace_id))}
+
+
+@app.get("/api/powerbi/{connection}/workspaces/{workspace_id}/models/{dataset_id}/meta")
+def powerbi_model_meta(connection: str, workspace_id: str, dataset_id: str, ctx: User) -> dict:
+    """Tables, columns and measures of a model, read through INFO.VIEW functions."""
+    from . import powerbi_side as pbs
+
+    c = _pbi(ctx, connection, workspace_id, dataset_id)
+    _audit_use(
+        ctx, connection, "read model metadata", workspace_id=workspace_id, dataset_id=dataset_id
+    )
+    return _pbi_call(lambda: pbs.model_meta(c, workspace_id, dataset_id).as_dict())
 
 
 def _bad_ident(fn):
@@ -533,6 +1025,12 @@ def _describe(ctx: UserCtx, full_name: str) -> dict[str, str]:
         raise HTTPException(404, f"{full_name} doesn't exist or you can't read it") from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/uc/columns")
+def uc_columns(table: str, ctx: User) -> dict:
+    """Columns and types of one table, as the user (the measure wizard's table side)."""
+    return {"items": [{"name": k, "type": v} for k, v in _describe(ctx, table).items()]}
 
 
 class SuggestIn(BaseModel):
@@ -576,10 +1074,6 @@ def validate_config(
     """All checks for one config, as the user. Returns (report, ReconConfig or None)."""
     config, issues = parse_config(data)
     routing = None
-    if config is not None and config.measure_check is not None:
-        # Until the wizard handles them (PB4), nothing downstream reads such a config.
-        issues.append(Issue("error", "Measure checks can't be set up in the app yet.", None))
-        config = None
     if config is not None:
         existing = ctx.s.store.definition_id_by_name(config.name)
         if definition_id is None and existing:
@@ -591,17 +1085,23 @@ def validate_config(
                 Issue("error", "The name of an existing reconciliation can't change.", "name")
             )
 
+    if config is not None and config.measure_check is not None:
+        routing = _measure_issues(ctx, config, issues)
+    elif config is not None:
+        from .connection_access import source_catalog_issue
+
         types: dict[str, dict[str, str]] = {}
+        catalogs = {c["name"].lower(): c for c in _user_catalogs(ctx)}
         for side, ref in (("source", config.source), ("target", config.target)):
-            if ref.system.value != "databricks":
+            if ref.system.value not in ("databricks", "sqlserver"):
                 issues.append(
-                    Issue(
-                        "error",
-                        f"{ref.system.value} sources can't be set up in the"
-                        " app yet; only Databricks tables.",
-                        side,
-                    )
+                    Issue("error", f"{ref.system.value} sources can't be set up in the app.", side)
                 )
+                continue
+            # The connection is part of the grant check: its table must be read through
+            # the connection's own foreign catalog, which the user must be able to use.
+            if why := source_catalog_issue(ref.system.value, ref.catalog, ref.connection, catalogs):
+                issues.append(Issue("error", why, side))
                 continue
             try:
                 types[side] = sqlc.describe(ctx.wh, ref.full_name)
@@ -626,6 +1126,45 @@ def validate_config(
         "config": json.loads(config.to_json()) if config is not None else None,
     }
     return report, config
+
+
+def _measure_issues(ctx: UserCtx, config, issues: list) -> dict | None:
+    """A measure check (PB4): each Databricks table is readable and computes its grid;
+    each Power BI model is reachable through its connection as this user, has the named
+    columns and measures, answers a one-row preview, and its grid fits the limits."""
+    from recon_engine.models import PowerBIModelSide
+
+    from . import powerbi_side as pbs
+    from .connection_access import source_catalog_issue
+
+    catalogs = {c["name"].lower(): c for c in _user_catalogs(ctx)}
+    meta = ctx.s.store.connection_meta()
+    metas: dict = {}
+    ok = True
+    for side in ("source", "target"):
+        ref = getattr(config, side)
+        if isinstance(ref, PowerBIModelSide):
+            more, metas[side] = pbs.model_issues(ctx.wh, config, side, meta)
+            issues += more
+            ok = ok and not has_errors(more)
+            continue
+        if why := source_catalog_issue("databricks", ref.catalog, None, catalogs):
+            issues.append(Issue("error", why, side))
+            ok = False
+            continue
+        try:
+            sqlc.describe(ctx.wh, ref.full_name)
+        except sqlc.TableUnreadable:
+            why = f"{ref.full_name} doesn't exist or you can't read it."
+            issues.append(Issue("error", why, side))
+            ok = False
+            continue
+        more = pbs.table_issues(ctx.wh, config, side)
+        issues += more
+        ok = ok and not has_errors(more)
+    if ok:
+        issues += pbs.time_issues(config, metas)
+    return pbs.ROUTING
 
 
 @app.post("/api/wizard/validate")
@@ -748,6 +1287,7 @@ def run_now(definition_id: str, body: RunIn, ctx: User) -> dict:
             "name": d["name"],
             "version": cv["version"],
             "config_version_id": cv["config_version_id"],
+            "connections": connections_of(json.loads(cv["config_text"])),
         },
     )
     return {"run_id": run_id, "version": cv["version"]}
@@ -861,11 +1401,60 @@ def put_schedule(definition_id: str, body: ScheduleIn, ctx: User) -> dict:
             "schedule.update" if current else "schedule.create",
             "definition",
             definition_id,
-            {k: v for k, v in s.items() if k != "definition_id"},
+            {
+                **{k: v for k, v in s.items() if k != "definition_id"},
+                "connections": connections_of(json.loads(cv["config_text"])),
+            },
         )
 
     ctx.s.store.change_schedule(definition_id, change)
-    return {"schedule": ctx.s.store.schedule_of(definition_id)}
+    schedule = ctx.s.store.schedule_of(definition_id)
+    return {"schedule": schedule, "warning": _budget_warning(ctx, definition_id)}
+
+
+def _budget_warning(ctx: UserCtx, definition_id: str) -> str | None:
+    """PB6: warn when measure checks starting together on one Power BI connection need
+    more requests than Power BI allows a minute. Advice only: errors are logged."""
+    from . import budget
+
+    try:
+        defs = {d["definition_id"]: d for d in ctx.s.store.list_definitions()}
+        schedules = ctx.s.store.schedules()
+        measured = {
+            i: d
+            for i, d in defs.items()
+            if i in schedules and budget.model_connections(d["config"])
+        }
+        if definition_id not in measured:
+            return None
+        versions = [v for v in ctx.s.store.versions() if v["definition_id"] in measured]
+        by_version = {v["config_version_id"]: v["definition_id"] for v in versions}
+        summary = ctx.s.settings.results_table("recon_run_summary")
+        rows = ctx.wh.query(
+            f"SELECT config_version_id, evidence FROM {summary}"
+            " WHERE engine = 'measure_grid' AND evidence IS NOT NULL"
+            " AND array_contains(from_json(:ids, 'array<string>'), config_version_id)"
+            " QUALIFY row_number() OVER"
+            " (PARTITION BY config_version_id ORDER BY started_at DESC) = 1",
+            {"ids": json.dumps(sorted(by_version))},
+        )
+        evidence = {by_version[r["config_version_id"]]: parse_json(r["evidence"]) for r in rows}
+        sched = {
+            i: budget.Scheduled(
+                name=d["name"],
+                cron=schedules[i]["cron"],
+                timezone=schedules[i]["timezone"],
+                paused=bool(schedules[i]["paused"]),
+                connections=budget.model_connections(d["config"]),
+                requests=budget.requests_per_run(d["config"], evidence.get(i)),
+            )
+            for i, d in measured.items()
+        }
+        this = sched.pop(definition_id)
+        return budget.budget_warning(this, list(sched.values()))
+    except Exception as e:  # noqa: BLE001 - advice only
+        log.warning("could not check the Power BI request budget: %s", e)
+        return None
 
 
 @app.delete("/api/definitions/{definition_id}/schedule")

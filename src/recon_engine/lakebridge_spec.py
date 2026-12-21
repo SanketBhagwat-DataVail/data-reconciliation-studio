@@ -7,18 +7,40 @@ Lakebridge facts this relies on (spike S3, v0.17.0):
 - names are lowercased by Lakebridge;
 - columns not present on both sides must be dropped, or the data report raises;
 - column thresholds use string bounds; '%' in a bound means percentage mode;
-- sample size max is 50,000 for Databricks sources.
+- sample size max is 50,000 for Databricks sources;
+- a non-Databricks source is read with `remote_query(<uc_connection_name>, database =>
+  <source catalog>, query => ...)`: for SQL Server the "catalog" is the database name,
+  not the foreign catalog (Lakebridge source, connectors/remote_query_reader.py).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from recon_engine.models import ReconConfig
+from recon_engine.models import ReconConfig, SourceSystem
 from recon_engine.plan import ColumnPlan
 
 LAKEBRIDGE_MAX_SAMPLE_DATABRICKS = 50_000
 LAKEBRIDGE_MAX_SAMPLE_EXTERNAL = 400
+LAKEBRIDGE_DIALECTS = {SourceSystem.SQLSERVER: "tsql"}
+
+
+def lakebridge_source(config: ReconConfig, database: str | None = None) -> dict[str, Any]:
+    """Arguments for Lakebridge's SourceConnectionConfig. `database`: the source
+    system's own database name, read from the foreign catalog (required if external)."""
+    src = config.source
+    if src.system == SourceSystem.DATABRICKS:
+        return {"dialect": "databricks", "catalog": src.catalog, "schema": src.schema_}
+    if src.system not in LAKEBRIDGE_DIALECTS:
+        raise ValueError(f"Lakebridge can't read {src.system.value} sources")
+    if not database:
+        raise ValueError("the source database name is needed for an external source")
+    return {
+        "dialect": LAKEBRIDGE_DIALECTS[src.system],
+        "catalog": database,
+        "schema": src.schema_,
+        "uc_connection_name": src.connection,
+    }
 
 
 def _num(x: float) -> str:
