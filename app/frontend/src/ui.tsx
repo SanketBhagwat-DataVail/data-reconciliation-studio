@@ -1,5 +1,6 @@
 import {
   Component,
+  Fragment,
   useEffect,
   useId,
   useRef,
@@ -769,6 +770,16 @@ export function duration(start: string | null, end: string | null): string {
   const s = Math.round((new Date(end).getTime() - new Date(start).getTime()) / 1000);
   if (!isFinite(s) || s < 0) return "—";
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+/** A table name that wraps after its dots and underscores, not inside a word. */
+export function Breakable({ text }: { text: string }) {
+  return text.split(/(?<=[._])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
 }
 
 export function Link({ to, children }: { to: string; children: ReactNode }) {

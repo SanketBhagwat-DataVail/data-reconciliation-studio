@@ -1,20 +1,25 @@
-import { useEffect, useRef, useState } from "react";
 import {
   api,
-  evidenceUrl,
-  exportUrl,
   type DifferenceFilter,
   type DifferenceRow,
   type Differences,
-  type Evidence,
   type MeasureInfo,
   type SideEvidence,
 } from "./api";
-import { ErrorState, Loading, num, useLoad } from "./ui";
+import {
+  Bar,
+  DetailNote,
+  DifferencePages,
+  HiddenBadge,
+  KeySearch,
+  isFiltered,
+  parseObject,
+  totalText,
+  type DifferencesProps,
+} from "./investigate";
+import { Button, Card, ErrorState, Notice, Skeleton, Tabs, num, useLoad } from "./ui";
 
 // Results of a measure check (PB5): the consumption layer, kept apart from row checks.
-
-const PAGE = 50;
 
 /** Check names of a measure run, in its own words. */
 export function measureCheckLabel(name: string, m: MeasureInfo): string | null {
@@ -25,319 +30,222 @@ export function measureCheckLabel(name: string, m: MeasureInfo): string | null {
   if (name.startsWith("measure:")) {
     const alias = name.slice(8);
     const pair = m.measures.find((x) => x.alias === alias);
-    return pair ? `${alias}: ${pair.source} vs ${pair.target}` : `Measure ${alias}`;
+    return pair ? `Measure ${alias}: ${pair.source} vs ${pair.target}` : `Measure ${alias}`;
   }
   return null;
 }
 
-export function ConsumptionBanner({ m }: { m: MeasureInfo }) {
+/** What a measure's cells may differ by and still count as equal. */
+export function toleranceNote(name: string, m: MeasureInfo): string {
+  const x = m.measures.find((y) => name === `measure:${y.alias}`);
+  if (!x) return "";
+  const parts = [x.abs_tol > 0 && num(x.abs_tol), x.rel_tol > 0 && `${Number((x.rel_tol * 100).toPrecision(6))}%`];
+  const text = parts.filter(Boolean).join(" + ");
+  return text && `a difference up to ${text} counts as equal`;
+}
+
+export function ConsumptionNotice({ m }: { m: MeasureInfo }) {
   return (
-    <div className="notice layer">
-      <strong>Measure check (consumption layer).</strong> It compares what the reports show:{" "}
-      {m.measures.map((x) => x.alias).join(", ")} at{" "}
-      {m.dimensions.length ? m.dimensions.join(" × ") : "the grand total"}, {m.source} against{" "}
-      {m.target}. Matching measures don't prove that every row is correct; row checks do that.
-    </div>
+    <Notice title="This checks the consumption layer.">
+      It compares what the reports show: {m.measures.map((x) => x.alias).join(", ")} at{" "}
+      {m.dimensions.length ? m.dimensions.join(" × ") : "the grand total"}. Matching measures don't prove that
+      every row is correct; row checks do that.
+    </Notice>
   );
 }
 
-function kindLabel(type: string, m: MeasureInfo) {
-  if (type === "measure_mismatch") return "Measure differs";
-  if (type === "missing_in_target") return `Only in ${m.source}`;
-  if (type === "missing_in_source") return `Only in ${m.target}`;
-  if (type === "unmatched_in_model") return "(Blank) member, model only";
-  return type.replace(/_/g, " ");
+const KINDS: Record<string, string> = {
+  measure_mismatch: "Measure differs",
+  missing_in_target: "Only in the source",
+  missing_in_source: "Only in the target",
+  unmatched_in_model: "(Blank) member, model only",
+};
+const kindLabel = (type: string) => KINDS[type] ?? type.replace(/_/g, " ");
+
+/** A stored value as a number a reader can scan; the text itself if it isn't one. */
+function shownNumber(v: unknown): string {
+  if (v === null || v === undefined) return "blank";
+  const n = Number(v);
+  return String(v).trim() === "" || !isFinite(n) ? String(v) : n.toLocaleString(undefined, { maximumFractionDigits: 6 });
 }
 
-function keyOf(r: DifferenceRow): Record<string, unknown> {
-  try {
-    return r.key_json ? (JSON.parse(r.key_json) as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-/** A missing grid row stores the whole row as JSON: show its measures. */
-function rowMeasures(v: string | null, m: MeasureInfo): string | null {
-  if (!v || !v.startsWith("{")) return v;
-  try {
-    const o = JSON.parse(v) as Record<string, unknown>;
-    return m.measures
-      .filter((x) => x.alias in o)
-      .map((x) => `${x.alias} = ${o[x.alias] ?? "blank"}`)
-      .join(", ");
-  } catch {
-    return v;
-  }
-}
-
-function signed(n: number | null | undefined, digits = 2) {
+function signed(n: number | null | undefined, digits: number) {
   if (n === null || n === undefined) return "—";
   const s = n.toLocaleString(undefined, { maximumFractionDigits: digits });
   return n > 0 ? `+${s}` : s;
 }
 
-export function MeasureInvestigation(props: {
-  runId: string;
-  differences: Differences;
-  m: MeasureInfo;
-}) {
-  const { runId, differences, m } = props;
-  const { groups, note, complete } = differences;
-  const [filter, setFilter] = useState<DifferenceFilter>({});
-  const [offset, setOffset] = useState(0);
-  const rowsRef = useRef<HTMLDivElement>(null);
-  const apply = (f: DifferenceFilter, scroll = false) => {
-    setFilter(f);
-    setOffset(0);
-    if (scroll) setTimeout(() => rowsRef.current?.scrollIntoView({ behavior: "smooth" }), 0);
-  };
-  const measureFilter = filter.type === "measure_mismatch" ? (filter.column ?? "") : "";
+/** One view per measure, plus one per kind of missing grid row. */
+const viewKey = (type?: string, column?: string | null) => (type ? `${type}:${column ?? ""}` : "");
 
-  if (groups.length === 0)
-    return (
-      <>
-        <h2>Differences</h2>
-        <p className="sub">Every cell of the grid matched: no differences were stored.</p>
-      </>
-    );
+/** The differences of a measure check: the grid by measure, and where the differences are. */
+export function MeasureDifferences(props: DifferencesProps & { m: MeasureInfo }) {
+  const { runId, differences, filter, setFilter, m } = props;
+  const { groups } = differences;
+  const all = groups.reduce((n, g) => n + (g.total ?? g.stored), 0);
+  const atLeast = groups.some((g) => g.total_is_lower_bound) ? "≥ " : "";
+  const views: { key: string; label: string; filter: DifferenceFilter }[] = [
+    { key: "", label: `All (${atLeast}${num(all)})`, filter: {} },
+    ...groups.map((g) => ({
+      key: viewKey(g.mismatch_type, g.column_name),
+      label: `${g.mismatch_type === "measure_mismatch" ? g.column_name : kindLabel(g.mismatch_type)} (${totalText(g)})`,
+      filter: { type: g.mismatch_type, column: g.column_name ?? undefined },
+    })),
+  ];
+  const oneMeasure = filter.type === "measure_mismatch" && Boolean(filter.column);
 
   return (
-    <>
-      <h2>Differences</h2>
-      <p className={`notice ${complete === false ? "warn-notice" : ""}`}>{note}</p>
-
-      <div className="filters">
-        <label>
-          Measure
-          <select
-            value={measureFilter}
-            onChange={(e) =>
-              apply(e.target.value ? { type: "measure_mismatch", column: e.target.value } : {})
-            }
-          >
-            <option value="">All differences</option>
-            {m.measures.map((x) => (
-              <option key={x.alias} value={x.alias}>
-                {x.alias}
-              </option>
-            ))}
-          </select>
-        </label>
-        {filter.key && (
-          <span className="chip">
-            {filter.key}{" "}
-            <button className="linkish" onClick={() => apply({ ...filter, key: undefined })} aria-label="Clear">
-              ×
-            </button>
-          </span>
-        )}
-      </div>
-
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Kind</th>
-            <th>Measure</th>
-            <th className="num">Found</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {groups.map((g) => (
-            <tr key={`${g.mismatch_type}:${g.column_name}`}>
-              <td>{kindLabel(g.mismatch_type, m)}</td>
-              <td className="mono">{g.column_name ?? "—"}</td>
-              <td className="num">
-                {num(g.total ?? g.stored)}
-                {g.pct !== null && <span className="hint"> ({num(g.pct)}% of cells)</span>}
-              </td>
-              <td>
-                <button
-                  className="btn small"
-                  onClick={() => apply({ type: g.mismatch_type, column: g.column_name ?? undefined }, true)}
-                >
-                  Show
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      <DimensionHotspots
-        runId={runId}
-        filter={filter}
-        dims={m.dimensions}
-        onPick={(value) => apply({ ...filter, key: value }, true)}
+    <Card title="Differences">
+      <DetailNote d={differences} />
+      <Tabs
+        label="Differences by measure"
+        tabs={views}
+        value={viewKey(filter.type, filter.column)}
+        onChange={(key) => setFilter({ ...views.find((v) => v.key === key)!.filter, key: filter.key })}
       />
+      <Hotspots runId={runId} filter={filter} m={m} sums={oneMeasure} onPick={(key) => setFilter({ ...filter, key })} />
 
-      <div ref={rowsRef}>
-        <h3>Cells</h3>
-        <p className="hint">
-          Difference = target − source ({m.target} − {m.source}); the percentage is of the source
-          value. A cell passes when the difference is within its tolerance.
-        </p>
-        <MeasureRows runId={runId} differences={differences} m={m} filter={filter} offset={offset} setOffset={setOffset} />
-        <div className="actions">
-          <a className="btn" href={exportUrl(runId, filter)} download>
-            Download these differences (CSV)
-          </a>
-          <a className="btn" href={evidenceUrl(runId)} download>
-            Download the evidence (CSV)
-          </a>
+      <h3>Grid rows</h3>
+      {m.dimensions.length > 0 && (
+        <div className="filters">
+          <KeySearch
+            label={m.dimensions.join(" or ")}
+            placeholder="Exact value"
+            value={filter.key}
+            onSearch={(key) => setFilter({ ...filter, key })}
+          />
+          {isFiltered(filter) && (
+            <Button variant="quiet" onClick={() => setFilter({})}>
+              Clear filters
+            </Button>
+          )}
         </div>
-      </div>
-    </>
+      )}
+      <DifferencePages key={JSON.stringify(filter)} runId={runId} differences={differences} filter={filter}>
+        {(rows) => (
+          <>
+            <thead>
+              <tr>
+                {m.dimensions.map((d) => (
+                  <th key={d}>{d}</th>
+                ))}
+                <th>Measure</th>
+                <th className="num">Source</th>
+                <th className="num">Target</th>
+                <th className="num">Difference</th>
+                <th className="num">%</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <GridRow key={i} r={r} m={m} differences={differences} />
+              ))}
+            </tbody>
+          </>
+        )}
+      </DifferencePages>
+      <p className="hint">
+        Difference = target − source ({m.target} − {m.source}). The percentage is of the source value.
+      </p>
+    </Card>
   );
 }
 
-function DimensionHotspots(props: {
+function GridRow({ r, m, differences: d }: { r: DifferenceRow; m: MeasureInfo; differences: Differences }) {
+  const key = parseObject(r.key_json) ?? {};
+  const cell = r.mismatch_type === "measure_mismatch";
+  /** One value; for a grid row missing on the other side, all its measures. */
+  const value = (v: string | null) => {
+    if (v === d.hidden_value) return <HiddenBadge d={d} />;
+    const row = cell ? null : parseObject(v);
+    if (row)
+      return m.measures
+        .filter((x) => x.alias in row)
+        .map((x) => (
+          <div key={x.alias}>
+            <span className="hint">{x.alias}</span> {shownNumber(row[x.alias])}
+          </div>
+        ));
+    if (v === null && !cell) return <span className="hint">no row</span>;
+    return shownNumber(v);
+  };
+  return (
+    <tr>
+      {m.dimensions.map((x) => (
+        <td key={x}>
+          {key[x] === null || key[x] === undefined ? <span className="hint">(blank)</span> : String(key[x])}
+        </td>
+      ))}
+      <td>{cell ? r.column_name : kindLabel(r.mismatch_type)}</td>
+      <td className="num">{value(r.source_value)}</td>
+      <td className="num">{value(r.target_value)}</td>
+      <td className="num strong">{cell ? signed(r.difference, 2) : ""}</td>
+      <td className="num">{cell && r.difference_pct != null ? `${signed(r.difference_pct, 3)}%` : ""}</td>
+    </tr>
+  );
+}
+
+function Hotspots(props: {
   runId: string;
   filter: DifferenceFilter;
-  dims: string[];
-  onPick: (value: string) => void;
+  m: MeasureInfo;
+  /** Adding up differences only makes sense within one measure. */
+  sums: boolean;
+  onPick: (value: string | undefined) => void;
 }) {
-  const { runId, filter } = props;
-  const [load] = useLoad(
-    () => (props.dims.length ? api.hotspots(runId, { ...filter, key: undefined }) : Promise.resolve({ dimensions: [] })),
-    [runId, filter.type, filter.column, props.dims.length],
+  const { runId, filter, m } = props;
+  const [load, retry] = useLoad(
+    () =>
+      m.dimensions.length
+        ? api.hotspots(runId, { ...filter, key: undefined })
+        : Promise.resolve({ dimensions: [] }),
+    [runId, filter.type, filter.column, m.dimensions.length],
   );
-  if (!props.dims.length) return null;
-  if (load.state === "loading") return <Loading label="Finding hotspots" />;
-  if (load.state === "error") return <ErrorState message={load.message} />;
-  const dims = load.data.dimensions;
-  if (!dims.length) return null;
+  if (load.state === "error") return <ErrorState message={load.message} status={load.status} retry={retry} />;
+  if (!m.dimensions.length || (load.state === "ready" && !load.data.dimensions.length)) return null;
   return (
-    <>
+    <section>
       <h3>Where the differences are</h3>
-      <p className="hint">The dimension values with the most differing cells. Pick one to see its cells.</p>
-      <div className="two">
-        {dims.map((d) => {
-          const top = d.values[0]?.cells ?? 0;
-          return (
+      <p className="hint">The values with the most differing cells. Pick one to see only its grid rows.</p>
+      {load.state === "loading" ? (
+        <Skeleton lines={3} />
+      ) : (
+        <div className="two">
+          {load.data.dimensions.map((d) => (
             <div key={d.dimension}>
-              <h4 className="mono">{d.dimension}</h4>
+              <h4>{d.dimension}</h4>
               <ol className="hotspots">
-                {d.values.map((v) => (
-                  <li key={String(v.value)}>
-                    <button
-                      className="linkish hot-row"
-                      disabled={v.value === null}
-                      onClick={() => v.value !== null && props.onPick(v.value)}
-                      title={v.value === null ? "Blank" : "Show these cells"}
-                    >
-                      <span className="mono hot-name">{v.value ?? "(blank)"}</span>
-                      <span className="hot-bar" aria-hidden>
-                        <span style={{ width: `${top ? Math.max(2, (100 * v.cells) / top) : 0}%` }} />
-                      </span>
-                      <span className="num hot-n">
-                        {num(v.cells)}
-                        {v.abs_difference !== null && (
-                          <span className="hint"> · Σ|Δ| {v.abs_difference.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
+                {d.values.map((v) => {
+                  const on = v.value !== null && v.value === filter.key;
+                  return (
+                    <li key={String(v.value)}>
+                      <button
+                        type="button"
+                        className={`linkish hot-row${on ? " on" : ""}`}
+                        disabled={v.value === null}
+                        aria-pressed={on}
+                        onClick={() => props.onPick(on ? undefined : v.value!)}
+                      >
+                        <span className="hot-name">{v.value ?? "(blank)"}</span>
+                        <Bar part={v.cells} whole={d.values[0].cells} />
+                        <span className="hot-n">
+                          {num(v.cells)} {v.cells === 1 ? "cell" : "cells"}
+                          {props.sums && v.abs_difference !== null && (
+                            <span className="hint block">
+                              {v.abs_difference.toLocaleString(undefined, { maximumFractionDigits: 2 })} in total
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ol>
             </div>
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
-function MeasureRows(props: {
-  runId: string;
-  differences: Differences;
-  m: MeasureInfo;
-  filter: DifferenceFilter;
-  offset: number;
-  setOffset: (n: number) => void;
-}) {
-  const { runId, differences, m, filter, offset, setOffset } = props;
-  const [load, retry] = useLoad(
-    () => api.differences(runId, filter, offset, PAGE),
-    [runId, filter.type, filter.column, filter.key, offset],
-  );
-  const [shown, setShown] = useState<{ rows: DifferenceRow[]; total: number | null } | null>(null);
-  useEffect(() => {
-    if (load.state === "ready") setShown(load.data);
-  }, [load]);
-  if (load.state === "error") return <ErrorState message={load.message} status={load.status} retry={retry} />;
-  if (!shown) return <Loading label="Loading cells" />;
-  const { rows, total } = shown;
-  if (!rows.length) return <p className="sub">No stored differences match.</p>;
-  const hidden = (v: string | null) => v === differences.hidden_value;
-  const anyHidden = rows.some((r) => hidden(r.source_value) || hidden(r.target_value));
-  const end = offset + rows.length;
-  return (
-    <div className={load.state === "loading" ? "is-loading" : undefined}>
-      {anyHidden && (
-        <p className="notice">
-          Values are hidden: only members of <span className="mono">{differences.investigators_group}</span> see
-          stored values. Dimension values and counts are visible to everyone with access to results.
-        </p>
+          ))}
+        </div>
       )}
-      <table className="grid rows">
-        <thead>
-          <tr>
-            {m.dimensions.map((d) => (
-              <th key={d}>{d}</th>
-            ))}
-            <th>Kind</th>
-            <th>Measure</th>
-            <th className="num" title={m.source}>
-              Source
-            </th>
-            <th className="num" title={m.target}>
-              Target
-            </th>
-            <th className="num">Difference</th>
-            <th className="num">%</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => {
-            const k = keyOf(r);
-            const cell = r.mismatch_type === "measure_mismatch";
-            return (
-              <tr key={offset + i}>
-                {m.dimensions.map((d) => (
-                  <td key={d} className="mono small">
-                    {k[d] === null || k[d] === undefined ? <span className="hint">(blank)</span> : String(k[d])}
-                  </td>
-                ))}
-                <td className="small">{kindLabel(r.mismatch_type, m)}</td>
-                <td className="mono">{r.column_name ?? "—"}</td>
-                <td className="num mono small">{hidden(r.source_value) ? "hidden" : cell ? r.source_value : rowMeasures(r.source_value, m) ?? "—"}</td>
-                <td className="num mono small">{hidden(r.target_value) ? "hidden" : cell ? r.target_value : rowMeasures(r.target_value, m) ?? "—"}</td>
-                <td className="num">{cell ? signed(r.difference) : ""}</td>
-                <td className="num">{cell && r.difference_pct != null ? `${signed(r.difference_pct, 3)}%` : ""}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <div className="pager">
-        <span className="hint">
-          Rows {num(offset + 1)}–{num(end)}
-          {total !== null ? ` of ${num(total)} stored` : ""}
-        </span>
-        <button className="btn small" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>
-          Previous
-        </button>
-        <button
-          className="btn small"
-          disabled={total !== null ? end >= total : rows.length < PAGE}
-          onClick={() => setOffset(offset + PAGE)}
-        >
-          Next
-        </button>
-      </div>
-    </div>
+    </section>
   );
 }
 
@@ -347,13 +255,13 @@ function utc(s?: string | null) {
   return s ? `${s.replace("T", " ").replace(/(\.\d+)?(Z|\+00:00)$/, "")} UTC` : "—";
 }
 
-function SideFacts({ title, e }: { title: string; e: SideEvidence }) {
+export function SideFacts({ title, e }: { title: string; e: SideEvidence }) {
   const powerbi = e.connector === "powerbi";
   const queries = e.queries ?? (e.query ? [e.query] : []);
   return (
     <div className="evidence-side">
       <h3>{title}</h3>
-      <dl className="facts">
+      <dl className="facts compact">
         {powerbi ? (
           <>
             <div>
@@ -420,26 +328,5 @@ function SideFacts({ title, e }: { title: string; e: SideEvidence }) {
         </details>
       ))}
     </div>
-  );
-}
-
-export function EvidencePanel(props: { runId: string; evidence: Evidence | string | null; m: MeasureInfo }) {
-  const ev = props.evidence && typeof props.evidence === "object" ? props.evidence : null;
-  if (!ev) return null;
-  return (
-    <section className="panel evidence">
-      <h2>Evidence: how each side was read</h2>
-      <p className="hint">
-        The job ran as <span className="mono">{ev.run_as ?? "—"}</span>. Both sides were read in place;
-        nothing was copied.{" "}
-        <a href={evidenceUrl(props.runId)} download>
-          Download as CSV
-        </a>
-      </p>
-      <div className="two">
-        {ev.source && <SideFacts title={`Source: ${props.m.source}`} e={ev.source} />}
-        {ev.target && <SideFacts title={`Target: ${props.m.target}`} e={ev.target} />}
-      </div>
-    </section>
   );
 }

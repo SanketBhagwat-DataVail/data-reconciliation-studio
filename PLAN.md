@@ -18,7 +18,7 @@
 **Under the hood:** two proven open-source engines (Lakebridge, DataComPy), chosen automatically per check. We build the operations layer around them, not a new engine.
 
 **Done:** the Databricks-to-Databricks MVP (M1–M7) with the four verdicts; a SQL Server connection from serverless (S2, on a Fabric stand-in); the Power BI connector's first three slices (PB0–PB2); the Connections spike, type registry, admin screen, connection test, access and the first SQL Server comparison through the app (C0–C5, with spikes S3 source side and S6).
-**Next:** the UI polish slices UI3 and UI4 (Phase 1c, decided 2026-12-18; UI0–UI2 ✅, approved by the user 2026-12-21). Phase 2a, Power BI measure checks, is done (PB0–PB6 ✅, 2026-12-18). Further Power BI work should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
+**Next:** the last UI polish slice, UI4 (Phase 1c, decided 2026-12-18; UI0–UI3 ✅, approved by the user 2026-12-21). Phase 2a, Power BI measure checks, is done (PB0–PB6 ✅, 2026-12-18). Further Power BI work should finish before the Fabric trial ends (about 2027-02-12), unless the `MySQL-Team` Azure subscription is approved for a paid capacity first (§1).
 
 ## 1. Status
 

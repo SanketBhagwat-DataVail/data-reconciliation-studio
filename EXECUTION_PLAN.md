@@ -205,6 +205,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 - Evidence in a collapsible panel. The downloads (differences CSV, evidence.csv) sit together in one place.
 - **Done when:** the user approves the page on four runs: a `pb5_sales_demo` run (Failed), a Passed run, a "Couldn't compare" run and a "Passed with limits" run; plus the common done-when.
 
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user on four runs, one per verdict (`results.tsx`, `investigate.tsx`, `measure_results.tsx`). Row checks and measure checks now share one page and one differences view. The demo check `orders_within_limits` was added on dev for the "Passed with limits" run. No API change.
+
 #### UI4. Remaining screens and final consistency pass
 - Connections (list, add/edit form, test result, "can compare" grants), schedule and investigate: moved onto the shared components.
 - One pass over every page for spacing, alignment, wording, and empty and error states.

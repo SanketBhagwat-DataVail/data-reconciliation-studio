@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import { ConnectionFormPage, ConnectionsPage } from "./connections";
 import { DefinitionsPage } from "./list";
-import { DefinitionPage, RunPage } from "./pages";
+import { DefinitionPage } from "./pages";
+import { RunPage } from "./results";
 import "./styles.css";
 import { ErrorBoundary, Icon, type IconName } from "./ui";
 import { WizardPage } from "./wizard";
@@ -41,7 +42,7 @@ function Route({ path: full }: { path: string }) {
       />
     );
   m = path.match(/^\/runs\/([^/]+)$/);
-  if (m) return <RunPage runId={decodeURIComponent(m[1])} />;
+  if (m) return <RunPage key={m[1]} runId={decodeURIComponent(m[1])} />;
   return <DefinitionsPage />;
 }
 

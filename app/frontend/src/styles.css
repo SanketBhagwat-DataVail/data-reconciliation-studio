@@ -344,7 +344,8 @@ a.choice h2 { display: flex; justify-content: space-between; align-items: center
   overflow: auto; max-height: 70vh; border: 1px solid var(--color-border); border-radius: var(--radius-lg);
   background: var(--color-surface); box-shadow: var(--shadow-1);
 }
-.table-frame table.grid { border: 0; border-radius: 0; box-shadow: none; }
+/* overflow: visible, or the table becomes the scroll box and its header stops sticking. */
+.table-frame table.grid { border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
 table.grid {
   width: 100%; border-collapse: separate; border-spacing: 0; background: var(--color-surface);
   border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-1);
@@ -429,10 +430,6 @@ h1 .badge { font-size: var(--text-sm); }
 .notice.warn-notice {
   color: var(--color-not-compared); background: var(--color-not-compared-bg);
   border-color: color-mix(in srgb, var(--color-not-compared) 35%, transparent);
-}
-.notice.layer {
-  background: var(--color-info-bg); color: var(--color-text);
-  border-color: color-mix(in srgb, var(--color-info) 35%, transparent);
 }
 .warnings {
   list-style: none; padding: 10px var(--space-4); margin: 0 0 var(--space-4); color: var(--color-text);
@@ -679,10 +676,52 @@ table.grid.compact.pickers td { vertical-align: top; }
 .filters .export { margin-left: auto; text-decoration: none; }
 .pager { display: flex; gap: var(--space-2); align-items: center; justify-content: flex-end; margin: var(--space-2) 0 var(--space-4); }
 .pager .hint { margin-right: auto; }
-.compared { margin: 0 0 14px; font-size: var(--text-sm); }
 
-/* ---------- measure results ---------- */
-.evidence { margin-top: var(--space-6); }
+/* ---------- run results ---------- */
+.verdict {
+  --tone: var(--color-text-2);
+  background: var(--color-surface); border: 1px solid var(--color-border); border-left: 4px solid var(--tone);
+  border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); margin-bottom: var(--space-4);
+  box-shadow: var(--shadow-1);
+}
+.verdict-passed { --tone: var(--color-passed); }
+.verdict-failed, .verdict-error { --tone: var(--color-failed); }
+.verdict-passed_with_limits { --tone: var(--color-limits); }
+.verdict-not_compared { --tone: var(--color-not-compared); }
+.verdict-active { --tone: var(--color-info); }
+.verdict-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.verdict-head strong { font-size: var(--text-lg); }
+.verdict dl { margin: 0; }
+.verdict dl > div { display: grid; grid-template-columns: 140px 1fr; gap: var(--space-3); margin-top: var(--space-3); }
+.verdict dt { color: var(--color-text-2); }
+.verdict dd { margin: 0; overflow-wrap: anywhere; }
+.tiles { margin-bottom: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.tile .hint { overflow-wrap: anywhere; }
+.tabular { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.checks td:first-child { min-width: 180px; overflow-wrap: anywhere; }
+.panel .table-frame { box-shadow: none; }
+.panel > .callout { margin-bottom: var(--space-3); }
+.panel h4 { margin: var(--space-2) 0; font-size: var(--text-sm); color: var(--color-text-2); }
+.downloads { margin-top: 0; margin-bottom: var(--space-3); }
+
+.found { display: grid; grid-template-columns: minmax(60px, 160px) 1fr; gap: var(--space-3); align-items: center; }
+.grid .row-action { text-align: right; }
+.diff-rows { scroll-margin-top: calc(var(--topbar-h) + var(--space-3)); }
+.key-search { display: flex; gap: var(--space-2); align-items: flex-end; }
+.key-search .search-box { display: block; }
+.filters .search-box > .icon + input { padding-left: 30px; }
+.rows .value { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.grid.rows .strong { font-weight: var(--weight-semibold); }
+.whole-row summary { cursor: pointer; color: var(--color-accent); }
+.whole-row dl { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
+.whole-row dl > div { display: grid; grid-template-columns: minmax(80px, 130px) 1fr; gap: var(--space-2); }
+.whole-row dt { color: var(--color-text-2); overflow-wrap: anywhere; }
+.whole-row dd { margin: 0; overflow-wrap: anywhere; }
+.hot-row.on { background: var(--color-accent-subtle); }
+
+.evidence > summary { cursor: pointer; }
+.evidence > summary h2 { display: inline; margin: 0 var(--space-3) 0 var(--space-1); }
+.evidence[open] > summary { margin-bottom: var(--space-4); }
 .evidence-side h3 { margin: var(--space-2) 0; font-size: var(--text-md); }
 .evidence pre {
   white-space: pre-wrap; word-break: break-word; font-size: var(--text-xs);

@@ -1,15 +1,13 @@
 import { useState } from "react";
-import { api, type CheckRow, type Issue, type RunRow, type VersionRow } from "./api";
+import { api, type Issue, type RunRow, type VersionRow } from "./api";
 import { SchedulePanel, apiErrorIssues } from "./schedule";
 import {
-  ACTIVE_STATUSES,
   Empty,
   ErrorState,
   Link,
   Loading,
   PageHeader,
   StatusBadge,
-  VerdictBadge,
   Warnings,
   duration,
   num,
@@ -18,8 +16,6 @@ import {
   useMe,
   when,
 } from "./ui";
-import { Investigation } from "./investigate";
-import { ConsumptionBanner, EvidencePanel, MeasureInvestigation, measureCheckLabel } from "./measure_results";
 import { IssueList } from "./steps";
 
 export const POLL_MS = 5000;
@@ -220,7 +216,7 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
   );
 }
 
-function CancelButton({ runId, onDone }: { runId: string; onDone: () => void }) {
+export function CancelButton({ runId, onDone }: { runId: string; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
@@ -267,230 +263,5 @@ function Versions({ versions }: { versions: VersionRow[] }) {
         </tbody>
       </table>
     </>
-  );
-}
-
-// ---------- Run results ----------
-
-const CHECK_LABELS: Record<string, string> = {
-  row_count: "Row count",
-  schema: "Schema",
-  duplicate_keys_source: "Duplicate keys in source",
-  duplicate_keys_target: "Duplicate keys in target",
-  missing_in_target: "Rows missing in target",
-  missing_in_source: "Rows missing in source",
-  rows_mismatched: "Rows with different values",
-  row_hash: "Row hash",
-  column_compare: "Column comparison",
-};
-
-function checkLabel(name: string) {
-  if (CHECK_LABELS[name]) return CHECK_LABELS[name];
-  if (name.startsWith("column:")) return `Column ${name.slice(7)}`;
-  if (name.startsWith("aggregate:")) return `Aggregate ${name.slice(10)}`;
-  return name;
-}
-
-function detailsOf(c: CheckRow): Record<string, unknown> {
-  return c.details && typeof c.details === "object" ? (c.details as Record<string, unknown>) : {};
-}
-
-function observedText(c: CheckRow) {
-  const d = detailsOf(c);
-  if (c.observed === null) return "—";
-  if (c.unit === "pct") return `${num(c.observed)}%`;
-  if (c.unit === "rows" && typeof d.pct === "number") return `${num(c.observed)} (${num(d.pct)}%)`;
-  return `${num(c.observed)} ${c.unit ?? ""}`;
-}
-
-function limitText(c: CheckRow) {
-  if (c.limit_value === null) return "—";
-  // Row-based checks compare a percentage against the limit.
-  if (c.unit === "pct" || c.unit === "rows") return `≤ ${num(c.limit_value)}%`;
-  return `≤ ${num(c.limit_value)}`;
-}
-
-function noteText(c: CheckRow): string {
-  const d = detailsOf(c);
-  if (typeof d.skipped === "string") return d.skipped;
-  if (c.check_name === "schema") {
-    const parts: string[] = [];
-    const s = d.only_in_source as string[] | undefined;
-    const t = d.only_in_target as string[] | undefined;
-    const tm = d.type_mismatches as { column: string }[] | undefined;
-    if (s?.length) parts.push(`only in source: ${s.join(", ")}`);
-    if (t?.length) parts.push(`only in target: ${t.join(", ")}`);
-    if (tm?.length) parts.push(`type differs: ${tm.map((x) => x.column).join(", ")}`);
-    return parts.join("; ");
-  }
-  if (c.check_name === "row_count")
-    return `source ${num(d.source_rows as number)}, target ${num(d.target_rows as number)}`;
-  if (d.counted_from_sample) return "counted from a sample";
-  return "";
-}
-
-export function RunPage({ runId }: { runId: string }) {
-  const [load, retry, refresh] = useLoad(() => api.run(runId), [runId]);
-  const defId = load.state === "ready" ? load.data.definition.definition_id : "";
-  const again = useRunNow(defId, () => {
-    window.location.hash = `#/definitions/${defId}`;
-  });
-  const active =
-    load.state === "ready" && (load.data.run.active || ACTIVE_STATUSES.has(load.data.run.status));
-  useInterval(() => refresh(false), POLL_MS, active);
-  if (load.state === "loading") return <Loading label="Loading run results" />;
-  if (load.state === "error")
-    return load.status === 404 ? (
-      <Empty title="Run not found">
-        It doesn't exist, or you can't read the tables it compares.{" "}
-        <Link to="/">Back to the list</Link>
-      </Empty>
-    ) : (
-      <ErrorState message={load.message} status={load.status} retry={retry} />
-    );
-  const { run, definition: d, checks, differences, warnings, measure } = load.data;
-  const failed = checks.filter((c) => c.passed === false).length;
-  const label = (name: string) => (measure && measureCheckLabel(name, measure)) || checkLabel(name);
-
-  return (
-    <>
-      <PageHeader
-        crumbs={[
-          { label: "Reconciliations", to: "/" },
-          { label: d.name, to: `/definitions/${d.definition_id}` },
-          { label: `Run ${run.run_id}` },
-        ]}
-        title={
-          <>
-            Run {run.run_id} <StatusBadge status={run.status} />
-          </>
-        }
-        description={
-          <>
-            {when(run.started_at)} · {active ? "running" : duration(run.started_at, run.ended_at)}{" "}
-            · config v{run.version}
-            {run.trigger === "schedule"
-              ? " · started by the schedule"
-              : run.requested_by
-                ? ` · started by ${run.requested_by}`
-                : ""}
-          </>
-        }
-        actions={
-          <>
-            {run.active && <CancelButton runId={run.run_id} onDone={() => refresh()} />}
-            {!active && run.status !== "PASSED" && run.status !== "PASSED_WITH_LIMITS" && (
-              <button
-                className="btn"
-                disabled={again.busy}
-                onClick={() => again.start(run.version ?? undefined)}
-                title={`Runs config v${run.version} again`}
-              >
-                {again.busy ? "Checking…" : "Run again"}
-              </button>
-            )}
-          </>
-        }
-      />
-      <RunError error={again.error} />
-      {active && (
-        <p className="notice" role="status">
-          This run is still going; the page updates by itself.
-        </p>
-      )}
-      <Warnings items={warnings} />
-      {run.error_message && (
-        <div className="state state-error">
-          <strong>The run stopped with an error.</strong>
-          <span className="mono small">{run.error_message}</span>
-        </div>
-      )}
-
-      {measure && <ConsumptionBanner m={measure} />}
-      {run.compared && (
-        <p className="compared">
-          <span className="hint">What was compared:</span> {run.compared}
-        </p>
-      )}
-      <section className="tiles">
-        <Tile label="Checks failed" value={`${failed} of ${checks.length}`} tone={failed ? "bad" : "ok"} />
-        {measure ? (
-          <>
-            <Tile label="Source grid rows" value={num(run.source_rows)} hint={measure.source} />
-            <Tile label="Target grid rows" value={num(run.target_rows)} hint={measure.target} />
-          </>
-        ) : (
-          <>
-            <Tile label="Source rows" value={num(run.source_rows)} hint={`Delta version ${num(run.source_version)}`} />
-            <Tile label="Target rows" value={num(run.target_rows)} hint={`Delta version ${num(run.target_version)}`} />
-          </>
-        )}
-        <Tile label="Engine" value={run.engine ?? "—"} hint={run.engine_ref ?? undefined} />
-      </section>
-
-      <h2>{measure ? "Measure checks (consumption layer)" : "Checks"}</h2>
-      <table className="grid">
-        <thead>
-          <tr>
-            <th>Check</th>
-            <th>Result</th>
-            <th className="num">Observed</th>
-            <th className="num">Allowed</th>
-            <th>Notes</th>
-          </tr>
-        </thead>
-        <tbody>
-          {checks.map((c) => (
-            <tr key={c.check_name} className={c.passed === false ? "row-bad" : undefined}>
-              <td>{label(c.check_name)}</td>
-              <td>
-                <VerdictBadge verdict={c.verdict} />
-              </td>
-              <td className="num">{observedText(c)}</td>
-              <td className="num">{limitText(c)}</td>
-              <td className="small">
-                {[c.verdict_note, c.passed === null ? "" : noteText(c)].filter(Boolean).join(". ")}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      {active ? (
-        <p className="sub">Differences appear here when the run finishes.</p>
-      ) : (
-        measure ? (
-          <MeasureInvestigation key={run.run_id} runId={String(run.run_id)} differences={differences} m={measure} />
-        ) : (
-          <Investigation key={run.run_id} runId={String(run.run_id)} differences={differences} />
-        )
-      )}
-      {measure && !active && <EvidencePanel runId={String(run.run_id)} evidence={run.evidence} m={measure} />}
-
-      {(run.routing_reasons?.length || run.warnings?.length) && (
-        <>
-          <h2>{measure ? "How it was read" : "Engine choice"}</h2>
-          <ul className="plain">
-            {run.routing_reasons?.map((r) => <li key={r}>{r}</li>)}
-          </ul>
-          <Warnings items={run.warnings} />
-        </>
-      )}
-
-      <details className="config">
-        <summary>Config used by this run</summary>
-        <pre>{JSON.stringify(run.config, null, 2)}</pre>
-      </details>
-    </>
-  );
-}
-
-function Tile(props: { label: string; value: string; hint?: string; tone?: "ok" | "bad" }) {
-  return (
-    <div className={`tile ${props.tone ?? ""}`}>
-      <div className="tile-label">{props.label}</div>
-      <div className="tile-value">{props.value}</div>
-      {props.hint && <div className="hint">{props.hint}</div>}
-    </div>
   );
 }

@@ -1,8 +1,9 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { api, type DefinitionListItem } from "./api";
 import { POLL_MS, RunError, useRunNow } from "./pages";
 import { describeCron } from "./schedule";
 import {
+  Breakable,
   Button,
   ButtonLink,
   EmptyState,
@@ -221,16 +222,6 @@ export function DefinitionList({
       )}
     </>
   );
-}
-
-/** A table name that wraps after its dots and underscores, not inside a word. */
-function Breakable({ text }: { text: string }) {
-  return text.split(/(?<=[._])/).map((part, i) => (
-    <Fragment key={i}>
-      {i > 0 && <wbr />}
-      {part}
-    </Fragment>
-  ));
 }
 
 function DefinitionRow({ d, onStarted }: { d: DefinitionListItem; onStarted: () => void }) {
