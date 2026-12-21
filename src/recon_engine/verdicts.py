@@ -8,6 +8,8 @@
 Known limits, never hidden (PLAN.md §3):
 - Lakebridge never compares trailing spaces, so a row-level check it ran is at best
   "Passed with limits: trailing spaces not compared".
+- SQL Server date-times with 7 digits arrive cut to microseconds: "differences below a
+  microsecond not compared" (recon_engine.precision puts it in the check's details).
 - Sampled detail: "detail is a sample"; per-column counts from a sample are "at least N".
 - Duplicate keys stop the row-by-row comparison: "Couldn't compare: N duplicate keys".
 
@@ -53,7 +55,7 @@ def check_verdict(
             reason = _dup_reason(duplicates or {}) or reason
         return NOT_COMPARED, str(reason)
 
-    limits: list[str] = []
+    limits: list[str] = [str(x) for x in details.get("limits") or []]
     if name.startswith(ROW_LEVEL):
         if engine == "lakebridge":
             limits.append(TRAILING_SPACES)

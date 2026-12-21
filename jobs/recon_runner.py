@@ -72,6 +72,30 @@ def foreign_database(catalog: str, connection: str | None) -> str:
     return database
 
 
+def cut_columns(spark, config, database: str, source_types, warnings: list[str]) -> set[str]:
+    """SQL Server columns whose 7th fractional digit is lost on the way here. If their
+    precision can't be read, every date-time column counts, and the run says so."""
+    from recon_engine import precision
+
+    timestamps = precision.timestamp_columns(source_types)
+    if config.source.system != "sqlserver" or not timestamps:
+        return set()
+    src = config.source
+    try:
+        query = precision.precision_query(src.connection, database, src.schema_, src.table)
+        rows = [(r["column_name"], r["digits"]) for r in spark.sql(query).collect()]
+        if not rows:
+            raise ValueError("the source lists no columns for this table")
+        return precision.cut_source_columns(rows)
+    except Exception as e:  # noqa: BLE001 - only the wording of a limit depends on it
+        print(f"date-time precision not read: {type(e).__name__}: {str(e)[:500]}")
+        warnings.append(
+            "The precision of the source's date-time columns couldn't be read, so all of them"
+            " are treated as finer than a microsecond."
+        )
+        return timestamps
+
+
 def run_measure(spark, store, args, config, config_json: str, config_hash: str) -> None:
     """A measure check (PB3): both grids read in place and compared in memory."""
     import json
@@ -152,6 +176,7 @@ def main() -> None:
     from pyspark.sql import SparkSession
 
     from recon_engine import checks as ck
+    from recon_engine import precision
     from recon_engine import spark_ops as ops
     from recon_engine import verdicts as vd
     from recon_engine.models import Engine, ReconConfig
@@ -207,6 +232,11 @@ def main() -> None:
 
         src = ops.load(spark, config.source.full_name, plan.source_select, config.source_filter)
         tgt = ops.load(spark, config.target.full_name, plan.target_select, config.target_filter)
+        cut = (
+            cut_columns(spark, config, source_database, src_types, summary.warnings)
+            if external
+            else set()
+        )
         summary.source_rows, summary.target_rows = src.count(), tgt.count()
         th = config.thresholds
         if config.checks.row_count:
@@ -245,7 +275,7 @@ def main() -> None:
                 if decision.engine == Engine.DATACOMPY:
                     from recon_engine.runners import datacompy_runner
 
-                    er = datacompy_runner.run(spark, src, tgt, config, plan, tgt_types)
+                    er = datacompy_runner.run(spark, src, tgt, config, plan)
                 else:
                     from recon_engine.runners import lakebridge_runner
 
@@ -282,6 +312,11 @@ def main() -> None:
                     )
                 )
                 mismatch_frames.extend([er.value_detail, *er.missing_detail])
+
+        if cut:
+            compared = {f.name: f.dataType.simpleString() for f in src.schema}
+            affected = precision.affected_columns(config, plan, cut, compared)
+            results = precision.limit_checks(results, plan, affected)
 
         rows = vd.apply(
             [

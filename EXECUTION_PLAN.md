@@ -392,7 +392,7 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
 | PB6 Hardening | ✅ Feasible | — | Throttling: the service principal counts as one "user" for the 120 requests a minute, shared by all scheduled runs |
 
 **Blockers outside this plan:**
-1. **Azure subscription `MySQL-Team`** (0d278517-3a04-476c-b264-a46e353f903d, DatavailDEV, Active; user's screenshots 2026-12-15). Same directory as everything built so far. Confirmed 2026-12-15: plan "Azure Plan", the user is Contributor on the whole subscription, no budgets, `Microsoft.Sql` and `Microsoft.Fabric` registered by the user (2026-12-15). Still needed: the owner's OK to spend (owner unknown; a shared team subscription) and a budget alert before creating anything. Create nothing until the user decides. Proposed, not decided: an F2 capacity for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance for C5/S3/S6 (PLAN.md §8 #1).
+1. **Azure subscription `MySQL-Team`** (0d278517-3a04-476c-b264-a46e353f903d, DatavailDEV, Active; user's screenshots 2026-12-15). Same directory as everything built so far. Confirmed 2026-12-15: plan "Azure Plan", the user is Contributor on the whole subscription, no budgets, `Microsoft.Sql` and `Microsoft.Fabric` registered by the user (2026-12-15). Owner agreed, per the user, 2026-12-21. Still needed: a budget alert. Create nothing until it exists and the user says so. Proposed, not decided: an F2 capacity for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance for C5/S3/S6 (PLAN.md §8 #1).
 2. **The trial ends about 2027-02-12.** It stops being a hard stop once the F2 capacity and Azure SQL are in place on `MySQL-Team` (if its owner agrees): move `recon_orders_demo` and the SQL test data across before then. Without them, PB3–PB6 must finish on the trial (C5, S3 and S6 are done).
 3. ~~Execute Queries tenant setting~~: on, proven by the first grid query (2026-12-14).
 
@@ -554,6 +554,14 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - The app's refusal to run SQL Server definitions (C4) is gone.
   - Rotation runbook and the runner identity's access: docs/RUNBOOK.md §6a. In prod the runner runs as the deployment service principal, which needs "can compare" on each connection.
   - Verified: the four S6 runs on `recon-runner` (table above, in FINDINGS); then through the app, as the signed-in user: validate → DataComPy ("sqlserver source: compared with datacompy"), save (`c5_sqlserver_orders`), Run now → the run page shows `customer` differing on orders 1 (case) and 2 (trailing space), order 5 missing in the source, `datetime2` values equal; row count 4 vs 5. 220 unit tests. Not checked here: the screens in a browser; a large table (the federated read is one JDBC connection); a real SQL Server (SQL logins, other collations).
+
+- **Open decisions settled (user, 2026-12-21)**, built on branch `engine-default-and-limits`; not deployed yet:
+  - **DataComPy is the default for every check with join keys** (`routing.py`, PLAN §8 #17). Lakebridge stays for checks that name it, for keyless checks once built, and for very large external tables after a per-system test. Three existing dev checks change engine; `orders_within_limits` goes from "Passed with limits" to "Passed" without a data change (spike/FINDINGS.md).
+  - **Type alignment before DataComPy** (`align.py`): large `BIGINT` values compare exactly (DataComPy alone reported a false match), and the same value held as text, struct or map no longer fails.
+  - **SQL Server date-times with 7 digits** end at best as "Passed with limits: differences below a microsecond not compared" (`precision.py`): the column, the rows check, totals and join keys that use them.
+  - **Production:** wait for a workspace. Readiness checklist in docs/RUNBOOK.md §2. The bundle still includes the spike and seed jobs in `prod`; leave them out before the first deployment.
+  - **Azure:** owner agreed, per the user, 2026-12-21; budget alert still missing; create nothing yet.
+  - 296 unit tests; trial runs on dev for the three checks, a table of mixed types and a SQL Server check.
 
 ## 7. First execution session (proposed)
 

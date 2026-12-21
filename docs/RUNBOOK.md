@@ -40,6 +40,28 @@ databricks bundle run recon_studio -t prod --profile <prod-sp>
 
 `recon_setup` must succeed. In prod it runs with `strict_catalog_check=true` and fails if any catalog-wide grant (`SELECT`, `MODIFY`, `MANAGE`, `ALL PRIVILEGES` on the catalog) would let others read the Lakebridge schema. Remove such grants, or use a catalog that has none.
 
+### Production readiness checklist
+
+Nothing has been deployed to production yet. Tick every line before the first `bundle deploy -t prod`. `<p>` is the deployment service principal's profile.
+
+| ☐ | Needed | Who | How to check |
+|---|---|---|---|
+| ☐ | A production workspace with Unity Catalog, serverless jobs, Databricks Apps and Lakebase | Account admin | Its address opens; Apps, Lakebase and serverless compute are offered there |
+| ☐ | Deployment service principal with an OAuth M2M profile | Account admin | `databricks current-user me --profile <p>` shows the service principal |
+| ☐ | It may create apps and jobs in the workspace | Workspace admin | Entitlements of the service principal |
+| ☐ | Catalog `recon`, owned by a small admin group, with no catalog-wide read grants | Catalog admin | `databricks grants get catalog recon --profile <p>`: the service principal has `USE CATALOG` and `CREATE SCHEMA`; nobody has `SELECT`, `MODIFY`, `MANAGE` or `ALL PRIVILEGES` |
+| ☐ | Account groups `recon-studio-users` and `recon-studio-investigators`, with members | Account admin | Both listed in the account console |
+| ☐ | A SQL warehouse with `CAN_USE` for `recon-studio-users` | Workspace admin | Note its ID for `--var warehouse_id=<id>` |
+| ☐ | Lakebase project `recon-studio` | Workspace admin | `databricks postgres list-projects --profile <p>` |
+| ☐ | Databricks Apps user authorization enabled | Workspace admin | Workspace admin settings |
+| ☐ | Read access to the tables to compare, for the service principal and for each user | Data owners | `SELECT` on each table |
+| ☐ | SQL Server or Power BI in scope: network path open, sign-ins created | Client's admins | §6a; [POWERBI_ADMIN.md](POWERBI_ADMIN.md) |
+| ☐ | An owner for failure emails, monitoring and secret rotation | Project lead | A named person |
+| ☐ | Decide on the spike and seed jobs: the bundle deploys every file in `resources/`, including them | Us | Leave them out of `prod` before deploying (not done yet) |
+| ☐ | Legal review of the Lakebridge licence, before a client engagement ([PLAN.md §8 #3](../PLAN.md)) | Legal | Written answer |
+
+After the deployment: `recon_setup` succeeds, a member of `recon-studio-users` can open the app, someone outside the group gets the no-access page, and one small check runs to a verdict.
+
 ## 3. Every deployment
 
 ```bash
@@ -109,7 +131,7 @@ If a secret expired before it was rotated, the test says so ("The client secret 
 - Every identity gets 120 requests a minute from Power BI; each run paces itself at 100. Saving a schedule warns when checks on the same connection start at the same minute and together could go over 120. Move one of them by a few minutes.
 - Dev: the connection is `recon_pbi`; its secret in Entra (`recon-studio-pbi`) expires **2027-03-14**. The Fabric trial capacity ends around 2027-02-12; after that the workspace needs Pro licences or an F-SKU.
 
-**SQL Server sources are always compared with DataComPy** through the connection's foreign catalog (spike S6). Known limits: `datetime2` values arrive cut to microseconds, so a difference in the 7th digit isn't seen; filters run in SQL Server with its collation (usually case-insensitive); the whole table is read through one connection, so very large tables are slow (not measured yet).
+**SQL Server sources are always compared with DataComPy** through the connection's foreign catalog (spike S6). Known limits: `datetime2(7)`, `datetimeoffset(7)` and `time(7)` values arrive cut to microseconds, so a difference in the 7th digit isn't seen. Checks that use such a column end at best as *Passed with limits: differences below a microsecond not compared*. The runner reads the declared precision through the connection; if it can't, it treats every date-time column that way and adds a warning to the run; filters run in SQL Server with its collation (usually case-insensitive); the whole table is read through one connection, so very large tables are slow (not measured yet).
 
 ## 7. Audit
 

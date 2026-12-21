@@ -30,7 +30,7 @@
 | Cost (S8) | ✅ About 1 DBU (under $0.55 at list price) per 10M-row comparison with either engine; a gate stop about 0.34 DBU (`spike/FINDINGS.md` S8) |
 | MVP M1–M7 | ✅ Built and verified in dev, **merged to `main`** with the four verdicts, PB0–PB2 and C0–C1 (pull requests up to #5). C2–C5 are on `c2-connections-screen`, not yet merged. `prod` target validated, not deployed. The 403 page for users without results access is unit-tested only |
 | Power BI connector (Phase 2a, PB0–PB6) | **PB0–PB2 ✅** (spike, config contract v2, connector over a UC HTTP connection; grid query equals Spark SQL with 0 differences). **PB3 ✅ (2026-12-17, `222aa84`)**: Gold vs model Passed with 0 differences on 165 cells; seeded differences all found; `Sales YTD` vs base failed as expected; a table newer than the model refresh gave "Couldn't compare". **PB4 ✅ (2026-12-17)**: a measure check is set up, validated, saved and run through the app with no DAX or SQL typed (Passed, 0 differences). **PB5 ✅ (2026-12-17)**: the pilot-style demo (Sales Amount by Month × Region, seeded differences) runs from the app and shows exactly the seeded cells, their differences, hotspots by dimension and the evidence, labelled consumption layer. **PB6 ✅ (2026-12-18, `e97c57d`)**: contract test on recorded Power BI answers, audit of connection use and difference reads, a throttling warning on schedules, the admin guide and rotation runbook; it also fixed DAX errors from the warehouse being misread. The user clicked through the PB4–PB5 screens in a browser on 2026-12-18. Models **without RLS** only for now; RLS needs XMLA from serverless, unproven and set aside (§8 #16) |
-| Azure subscription | **`MySQL-Team`** (0d278517-3a04-476c-b264-a46e353f903d), DatavailDEV directory, Active, "Azure Plan". The user is **Contributor**; no budgets; `Microsoft.Sql` and `Microsoft.Fabric` registered (2026-12-15). Same directory as everything built so far. Nothing created on it. **Before creating anything:** the owner's OK to spend (owner unknown; it looks like the MySQL team's shared subscription) and a budget with an alert. **Proposed (not decided):** an F2 capacity (pausable) for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance (§8 #1). Until then the Fabric trial (about 2027-02-12) is the deadline |
+| Azure subscription | **`MySQL-Team`** (0d278517-3a04-476c-b264-a46e353f903d), DatavailDEV directory, Active, "Azure Plan". The user is **Contributor**; no budgets; `Microsoft.Sql` and `Microsoft.Fabric` registered (2026-12-15). Same directory as everything built so far. Nothing created on it. **Owner agreed to the spending, per the user (2026-12-21); the budget alert is still missing, so create nothing yet.** **Proposed (not decided):** an F2 capacity (pausable) for Power BI after the trial, and an Azure SQL database as the lasting SQL Server instance (§8 #1). Until then the Fabric trial (about 2027-02-12) is the deadline |
 
 ## 2. Positioning (unchanged, now confirmed by the spike)
 
@@ -89,7 +89,7 @@ Rules:
    | **Passed** | Compared fully; within the thresholds |
    | **Failed** | Differences above the thresholds; counts and examples shown |
    | **Couldn't compare** | Stopped, with the reason (e.g. "12 duplicate keys in the source", "column missing in the target") |
-   | **Passed with limits** | Within the thresholds, but the comparison had a stated limit, e.g. "detail is a sample", "trailing spaces not compared" |
+   | **Passed with limits** | Within the thresholds, but the comparison had a stated limit, e.g. "detail is a sample", "trailing spaces not compared", "differences below a microsecond not compared" (SQL Server date-times with 7 digits) |
 
    Each check also shows **what was compared**, for example "orders, 10,010,000 vs 9,995,000 rows, key `order_id`, read 09:14 / 09:14 UTC, Delta version 42".
 7. **Investigate and export**: biggest differences first (column hotspots), search by key, download a CSV. Later: assign, resolve, and the client sign-off report.
@@ -112,7 +112,7 @@ Tested on 10M rows on serverless, with every seeded difference listed in a manif
 | Thresholds | Rows within the threshold pass; rows that breach it move to `threshold_mismatch` | Per-column `abs_tol` / `rel_tol` |
 | Support / licence | Databricks Labs: **no SLA**, custom Databricks License (liability capped at $1,000), a release about every 24 days, config and output changes within the last year | Open source library (Apache-2.0, to be confirmed) |
 
-**Conclusion:** both engines stay in the product, and **the user never chooses between them**. **After S6 (2026-12-17), DataComPy is the engine for SQL Server sources and for rows a connector reads**, and measure grids are compared in memory (§4); Lakebridge stays for Databricks → Databricks and, only after a per-system test like S6, for very large external tables where pushing the hashing down matters (whether to keep it at all: §8 #17). DataComPy is also the engine for fidelity (case and spaces) and complete exception files. It is also the exit path if Lakebridge changes or stalls.
+**Conclusion:** both engines stay in the product, and **the user never chooses between them**. **After S6 (2026-12-17), DataComPy is the engine for SQL Server sources and for rows a connector reads**, and measure grids are compared in memory (§4); **Since 2026-12-21 (user decision, §8 #17) DataComPy is the default for every check with join keys, Databricks → Databricks included.** Lakebridge stays for keyless row-hash checks once they are built, for checks that name it and, only after a per-system test like S6, for very large external tables where pushing the hashing down matters. DataComPy is also the engine for fidelity (case and spaces) and complete exception files. It is also the exit path if Lakebridge changes or stalls.
 
 **Lakebridge's limits are never hidden from the user.** Any check that ran on Lakebridge ends at best as "Passed with limits: trailing spaces not compared". If the list of differences is sampled, the verdict says "detail is a sample", and counts per column show as "at least N"; the total mismatch count is exact and is the headline number.
 
@@ -135,11 +135,13 @@ Applied automatically from the user's answers in the wizard; the engine is never
 
 | Situation | Engine |
 |---|---|
-| Other external databases (Oracle, Snowflake, …; not tested yet) | DataComPy until a test like S6 proves Lakebridge on that system (proposed; §8 #17). Lakebridge's verdict is at best "Passed with limits: trailing spaces not compared" |
+| Other external databases (Oracle, Snowflake, …; not tested yet) | DataComPy; Lakebridge only for very large tables and only after a test like S6 on that system (§8 #17). Lakebridge's verdict is at best "Passed with limits: trailing spaces not compared" |
 | **SQL Server source** | **Decided by spike S6 (2026-12-17): always DataComPy** through the connection's foreign catalog, join keys required. Lakebridge reads `datetime2` as 7-digit text (every timestamp differs) and its `lower(trim())` workaround loses NULL rows. Case and trailing-space options stay off by default; the user turns them on per check |
 | Case- or space-sensitive fidelity matters | DataComPy |
 | Full exception file required | DataComPy |
-| Databricks → Databricks | Either (DataComPy for full detail) |
+| Databricks → Databricks with join keys | **DataComPy** (user decision, 2026-12-21) |
+| Keyless row-hash check | Lakebridge, once these checks are built (§7: not started) |
+| A check that names Lakebridge | Lakebridge (kept; no screen offers this) |
 | Aggregates, schema diff, duplicate gate | Runner (engine-independent) |
 | Large tables | Aggregates by partition first, then row-level checks only on the failing partitions |
 | Either side read by a row connector (file, app) | DataComPy (it compares in-memory DataFrames; Lakebridge needs tables) |
@@ -405,7 +407,7 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | 14 | ~~Power BI query limits~~: measured in PB0 (2026-12-15): 100k rows, floor(1M / columns) rows, 15 MB; over a limit the answer is HTTP 200 with partial rows and a table error; 120 requests a minute | Us | — (closed) |
 | 15 | ~~Default engine for SQL Server sources~~ **Answered 2026-12-17 (S6): always DataComPy** through the foreign catalog; ignore options off by default | Us, from spike S6 | SQL Server in the MVP |
 | 16 | Do models with RLS work through XMLA as the service principal from serverless? | Us, a separate spike before the first client model with RLS (set aside in PB0) | Power BI models with RLS |
-| 17 | Keep Lakebridge as a second engine? After S6 it is not used for SQL Server, and DataComPy also covers Databricks → Databricks. Options: keep both as today; or make DataComPy the only default and use Lakebridge only for very large external tables after a per-system test like S6 (simpler product, one engine to support) | Sanket | Engine routing for new source systems |
+| 17 | ~~Keep Lakebridge as a second engine?~~ **Answered 2026-12-21 (user): DataComPy is the default** whenever there are join keys. Lakebridge stays for keyless checks once built, for checks that name it, and for very large external tables after a per-system test like S6 (§4) | Sanket | — (closed) |
 | 18 | ~~Pin a measure check by the last data-changing commit?~~ **Answered 2026-12-17 (user): yes**, the newest version with the same rows (§5) | Sanket | — (closed) |
 | 19 | ~~Compare measure grids in memory instead of with DataComPy?~~ **Answered 2026-12-17 (user): yes**, engine `measure_grid` (§4) | Sanket | — (closed) |
 ## 9. Risks
@@ -416,10 +418,10 @@ The runner queries both sides at that grain at run time (DAX on the model, SQL o
 | Lakebridge stalls or loses support | DataComPy is already a full second engine |
 | Raw values copied into Lakebridge metadata | Restrict `sandbox.recon_lakebridge` to the runner (M7) |
 | Sampled results mistaken for complete ones | Verdict "Passed with limits: detail is a sample"; each group labelled "All stored" or "Sample"; per-column counts shown as "at least N"; the exact total mismatch count is the headline |
-| A false "Passed" (a difference the engine cannot see) | Every known blind spot is stated in the verdict (trailing spaces on Lakebridge); duplicate keys stop the key comparison; measure checks compare the same moment on both sides |
+| A false "Passed" (a difference the engine cannot see) | Every known blind spot is stated in the verdict (trailing spaces on Lakebridge, the 7th digit of SQL Server date-times); column types are aligned before DataComPy, which alone reports large `BIGINT` values that differ as equal (2026-12-21); duplicate keys stop the key comparison; measure checks compare the same moment on both sides |
 | Load on the source from live comparisons | Push-down of hashes and aggregates, aggregates first, reads split by key range or partition, off-peak schedules; then an existing Bronze copy or fingerprints; a full snapshot only as a governed last resort |
 | Full snapshots become a habit, so data is copied after all | Escalation order enforced in the wizard (steps 2–3 offered first), admin approval, auto-delete, and the step used recorded on every run |
-| SQL Server limits found in S6 (2026-12-17): `datetime2(7)` arrives truncated to microseconds, so a 7th-digit difference cannot be seen; filters follow the source's collation; reads go over one JDBC connection, so large-table speed is unmeasured; tested only on a Fabric stand-in | DataComPy for all SQL Server sources (§4); state the microsecond limit in the verdict ("Passed with limits", proposed, as for Lakebridge's trailing spaces); measure a large table and check a real SQL Server (SQL logins, other collations) before the final go/no-go |
+| SQL Server limits found in S6 (2026-12-17): `datetime2(7)` arrives truncated to microseconds, so a 7th-digit difference cannot be seen; filters follow the source's collation; reads go over one JDBC connection, so large-table speed is unmeasured; tested only on a Fabric stand-in | DataComPy for all SQL Server sources (§4); the microsecond limit is stated in the verdict ("Passed with limits", user decision 2026-12-21); measure a large table and check a real SQL Server (SQL logins, other collations) before the final go/no-go |
 | Overlap with what Lakebridge already ships | Differentiate on operations, exceptions and reporting |
 | BI APIs differ per tool and change over time | One connector contract; each connector is isolated and tested against a fixed sample model |
 | Measure differences caused by model logic, not data | Unfiltered queries as a service principal not subject to RLS; base measures by default, exceptions agreed per measure in the pilot; query and identity recorded with each run |
