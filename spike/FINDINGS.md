@@ -366,7 +366,7 @@ Demo `pb5_sales_demo`, saved and run from the app (run 934746816010358): Sales A
 - **Audit:** `connection.use` (the wizard's workspace, model and metadata reads), `run.differences` (each page of differences or hotspots opened), and the `connections` a run or schedule uses. Checked in Lakebase on the live app.
 - **Throttling budget:** saving a schedule estimates the Power BI requests of the checks that share its connection and start in the same minute (from the last run's evidence, else 4 per model side) and warns above 120 a minute. Tested live on a paused schedule (no warning, as expected); the over-budget case is unit-tested only.
 - **Docs:** `docs/POWERBI_ADMIN.md` for the client's Power BI admin (tenant settings, workspace role, capacity, what is supported); RUNBOOK §6a Power BI rotation and §7 audit actions.
-- **Still open:** the PB4–PB5 screens haven't been clicked through in a browser (the browser tool failed to connect again).
+- **Browser walk-through:** done by the user on 2026-12-18 (measure wizard, run page, hotspots, evidence, both CSVs); no problems found. Phase 2a is complete.
 
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).

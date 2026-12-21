@@ -139,6 +139,71 @@ Each slice runs end to end (config → run → result visible) before the next o
 - S3 source side and S6 run here (2026-12-17): settled PLAN.md §8 #15, **SQL Server sources always use DataComPy** (details in spike/FINDINGS.md).
 - Rotation runbook for connection credentials.
 
+## 3b. Phase 1c — UI polish (decided 2026-12-18), slices in build order
+
+**Goal:** make the app look finished enough to show a client (PLAN.md §7, Phase 1c).
+
+**Rules for every slice:**
+- Look only: no API, backend, engine or config changes, and no new npm dependencies.
+- Keep the wording rules: the four verdicts, "what was compared", the "consumption layer" labels, and the engine never shown as a choice.
+- Use the Databricks-native visual language: neutral greys, one blue accent, compact but readable density, clear tables. No Databricks logo or trademarks.
+- Build on plain CSS: tokens in `styles.css`, shared components in `ui.tsx`. Colours come only from tokens, in light and dark mode.
+- Accessibility: WCAG AA contrast, visible focus rings, everything usable by keyboard. Status is never shown by colour alone: verdicts carry a word and an icon.
+- Every page has loading, empty and error states.
+- **Done when (every slice):** `npm run build` passes, the existing tests pass, the slice is deployed to dev, and the user has clicked through it and approved it in light mode, dark mode and a narrow window (about 1024 px).
+
+**Before UI0:** PB6 is closed ✅. The user clicked through the PB4–PB5 screens on 2026-12-18, before the restyle, and found no problems.
+
+#### UI0. Design tokens and app shell (overall look)
+- Tokens in `styles.css`:
+  - colours: surfaces, text, lines, an accent, and the verdict colours Passed, Failed, Couldn't compare and Passed with limits;
+  - a type scale, a spacing scale, radius, elevation and focus;
+  - light and dark sets for all of them.
+- Shared components in `ui.tsx`:
+  - Button (primary, secondary, danger, quiet);
+  - VerdictBadge (word plus icon, one per verdict);
+  - Card, PageHeader (title, description, actions, breadcrumbs), Table (sticky header, sortable columns, row hover);
+  - Field (label, help, inline error), Select and searchable picker;
+  - Notice (info, warning, error), EmptyState, Skeleton/Spinner, Tabs.
+- App shell: one top bar with the app name and the signed-in user, navigation between Reconciliations and Connections, and the same page header pattern on every page.
+- **Done when:** every page renders inside the shell; no colour is hard-coded outside the tokens (checked with grep); plus the common done-when above.
+
+#### UI1. Reconciliation list
+- A table, one row per reconciliation:
+  - name;
+  - kind: "Row check", or "Measure check · consumption layer";
+  - source → target;
+  - latest verdict (VerdictBadge) and when it ran;
+  - schedule;
+  - a Run button.
+- Search by name, and filters by verdict and kind.
+- An empty state that points to "New reconciliation", plus loading and error states.
+- **Done when:** a user can tell at a glance which checks failed most recently and run one, plus the common done-when.
+
+#### UI2. New-check wizard (row checks and measure checks)
+- A stepper at the top shows every step, the current one and what's done; the first choice is "Rows of two tables" or "Measure check (consumption layer)".
+- The same field layout on every step. Validation messages appear next to the field they're about, not only at the end.
+- Pickers can be searched: connection → catalog/schema/table, and workspace → model → columns/measures.
+- The review step is a summary card the user can read before saving: sides, keys or grain, measures, tolerances, and the "measure checks complement row checks" note where it applies.
+- Back, Next and Save stay visible at the bottom.
+- **Done when:** the user creates a row check and a measure check without help; the form still turns every saved config back into the same JSON (the existing round trip); plus the common done-when.
+
+#### UI3. Run results page
+- A verdict banner at the top: a large VerdictBadge, the one-line "what was compared", and any limits text ("Passed with limits: …", "Couldn't compare: …").
+- Summary tiles: checks, differences and rows compared. Then the checks list, one row per check, each with its verdict.
+- Differences table: sticky header, paging, a column filter, and search by key.
+- Measure runs:
+  - the "consumption layer" notice;
+  - the grid view filtered by measure, with differences and %;
+  - hotspots by dimension value.
+- Evidence in a collapsible panel. The downloads (differences CSV, evidence.csv) sit together in one place.
+- **Done when:** the user approves the page on four runs: a `pb5_sales_demo` run (Failed), a Passed run, a "Couldn't compare" run and a "Passed with limits" run; plus the common done-when.
+
+#### UI4. Remaining screens and final consistency pass
+- Connections (list, add/edit form, test result, "can compare" grants), schedule and investigate: moved onto the shared components.
+- One pass over every page for spacing, alignment, wording, and empty and error states.
+- **Done when:** no page still uses the old styling; the user approves a full walk-through of the app, from the reconciliation list to a run, then the differences, a download and Connections; plus the common done-when.
+
 ## 4. Phase 2 and 3
 
 Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client report, Genie + AI narrative, Teams, trends (Phase 2); sign-off, rule library, ServiceNow/Jira, templates (Phase 3).
@@ -267,13 +332,13 @@ Spec (as built):
 - Throttling budget for scheduled runs; documentation for the client's admin (tenant settings, workspace role, capacity).
 - **Open from PB4–PB5:** the measure wizard and the measure results page have not been clicked through in a browser yet (the browser tool was unavailable; they were checked through the API and a server-side render). Walk through both: create `pb5_sales_demo`-style check in the wizard, then open its run.
 - **Done when:** the PLAN.md §6 security checklist passes for Power BI runs, and the PB4–PB5 screens have been clicked through in a browser.
-- **Status (2026-12-17): built, deployed and checked live, except the browser walk-through.**
+- **Status: ✅ (2026-12-18).** Built, deployed and checked live (2026-12-17, `e97c57d`); the user clicked through the PB4–PB5 screens in a browser on 2026-12-18 and found no problems.
   - Rotation: RUNBOOK §6a (Power BI part); admin guide `docs/POWERBI_ADMIN.md`.
   - Audit: `connection.use` and `run.differences` events, `connections` on `run.submit` and `schedule.*`; seen in Lakebase.
   - Contract test: `tests/test_powerbi_contract.py` on fixtures recorded with `tests/integration/record_powerbi_responses.py`.
   - Throttling: saving a schedule warns when checks on the same connection starting in the same minute could exceed 120 requests a minute.
   - Found and fixed: on a SQL warehouse `http_request` returns a failed call as a row instead of raising, so wizard DAX errors were misread (`spike/FINDINGS.md` PB6).
-  - PLAN.md §6 Power BI rows ✅. The browser walk-through is still open: the browser tool failed to connect again.
+  - PLAN.md §6 Power BI rows ✅. Browser walk-through done by the user (the build session's browser tool couldn't connect).
 
 **Docs check, 2026-12-14 (details in `spike/FINDINGS.md`):**
 - **`executeQueries` does not accept a service principal on models with RLS or SSO,** even though RLS would not filter it. PB0 must test the alternatives on an RLS model: XMLA as the service principal, or a dedicated Contributor user account.
