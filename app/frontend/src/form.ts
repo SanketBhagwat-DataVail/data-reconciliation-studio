@@ -34,6 +34,8 @@ export interface Form {
   source: TableSel;
   target: TableSel;
   rows: ColRow[];
+  /** Saved exclusions of columns that exist on one side only; the schema check needs them. */
+  oneSidedExclusions: string[];
   sourceFilter: string;
   targetFilter: string;
   rowCount: boolean;
@@ -59,6 +61,7 @@ export function emptyForm(): Form {
     source: { ...emptyTable },
     target: { ...emptyTable },
     rows: [],
+    oneSidedExclusions: [],
     sourceFilter: "",
     targetFilter: "",
     rowCount: true,
@@ -132,7 +135,10 @@ export function toConfig(f: Form): Record<string, unknown> {
         ...(r.sourceTransform.trim() && { source_transform: r.sourceTransform.trim() }),
         ...(r.targetTransform.trim() && { target_transform: r.targetTransform.trim() }),
       })),
-    exclude_columns: compared.filter((r) => !r.include && !r.key).map((r) => r.target),
+    exclude_columns: [
+      ...compared.filter((r) => !r.include && !r.key).map((r) => r.target),
+      ...keptExclusions(f),
+    ],
     checks: {
       row_count: f.rowCount,
       schema: f.schema,
@@ -165,6 +171,12 @@ export function toConfig(f: Form): Record<string, unknown> {
   if (f.sourceFilter.trim()) config.source_filter = f.sourceFilter.trim();
   if (f.targetFilter.trim()) config.target_filter = f.targetFilter.trim();
   return config;
+}
+
+/** Saved one-sided exclusions that still apply: not since matched to a column. */
+export function keptExclusions(f: Form): string[] {
+  const used = new Set(f.rows.filter((r) => r.source).flatMap((r) => [r.target.toLowerCase(), r.source!.toLowerCase()]));
+  return f.oneSidedExclusions.filter((c) => !used.has(c.toLowerCase()));
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -203,6 +215,9 @@ export function fromConfig(c: any, s: Suggestion): Form {
       targetTransform: m?.target_transform ?? "",
     };
   });
+  f.oneSidedExclusions = (c.exclude_columns ?? []).filter(
+    (x: string) => !f.rows.some((r) => r.source && eq(r.target, x)),
+  );
   f.sourceFilter = c.source_filter ?? "";
   f.targetFilter = c.target_filter ?? "";
   f.rowCount = c.checks?.row_count ?? true;

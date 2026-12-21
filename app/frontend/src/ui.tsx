@@ -329,6 +329,7 @@ const ICONS = {
       <path d="m16 16 4.5 4.5" />
     </>
   ),
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   chevron: <path d="m9 6 6 6-6 6" />,
   sortUp: <path d="m7 14 5-5 5 5" />,
   sortDown: <path d="m7 10 5 5 5-5" />,
@@ -500,6 +501,8 @@ export function Select({ className, ...rest }: SelectHTMLAttributes<HTMLSelectEl
 
 export type Option = { value: string; label: string; hint?: string };
 
+const SHOWN_MAX = 200;
+
 /** A text box that filters a list of options (combobox pattern; arrows, Enter and Escape). */
 export function SearchPicker({
   options,
@@ -508,6 +511,8 @@ export function SearchPicker({
   placeholder = "Search…",
   label: aria,
   disabled,
+  invalid,
+  mono,
 }: {
   options: Option[];
   value: string | null;
@@ -515,62 +520,90 @@ export function SearchPicker({
   placeholder?: string;
   label: string;
   disabled?: boolean;
+  invalid?: boolean;
+  mono?: boolean;
 }) {
   const id = useId();
+  const box = useRef<HTMLDivElement>(null);
   const current = options.find((o) => o.value === value);
   const [query, setQuery] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
   const [active, setActive] = useState(0);
   const q = (query ?? "").trim().toLowerCase();
-  const shown = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
-  const pick = (o: Option) => {
-    onChange(o.value);
-    setQuery(null);
-    setOpen(false);
+  const found = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
+  const shown = found.slice(0, SHOWN_MAX);
+  const show = () => {
+    if (open) return;
+    const r = box.current?.getBoundingClientRect();
+    // Open upwards when there is no room below (the wizard's footer covers the last 70 px).
+    if (r) setUp(window.innerHeight - r.bottom < 360 && r.top > 340);
+    setActive(Math.max(0, shown.findIndex((o) => o.value === value)));
+    setOpen(true);
   };
+  const close = () => {
+    setOpen(false);
+    setQuery(null);
+  };
+  const pick = (o: Option) => {
+    if (o.value !== value) onChange(o.value);
+    close();
+  };
+  useEffect(() => {
+    if (open) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, active, id]);
   return (
-    <div className="picker-box">
+    <div className="picker-box" ref={box}>
       <Icon name="search" />
       <input
         role="combobox"
+        className={mono ? "mono" : undefined}
+        autoComplete="off"
+        spellCheck={false}
         aria-label={aria}
         aria-expanded={open}
         aria-controls={`${id}-list`}
         aria-autocomplete="list"
+        aria-invalid={invalid || undefined}
         aria-activedescendant={open && shown[active] ? `${id}-${active}` : undefined}
         placeholder={placeholder}
+        title={current?.label}
         disabled={disabled}
         value={query ?? current?.label ?? ""}
         onChange={(e) => {
+          show();
           setQuery(e.target.value);
-          setOpen(true);
           setActive(0);
         }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => {
-          setOpen(false);
-          setQuery(null);
+        onFocus={(e) => {
+          e.target.select();
+          show();
         }}
+        onClick={show}
+        onBlur={close}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
             e.preventDefault();
-            setOpen(true);
-            setActive((a) => Math.min(a + 1, shown.length - 1));
+            if (!open) show();
+            else setActive((a) => Math.min(a + 1, shown.length - 1));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setActive((a) => Math.max(a - 1, 0));
-          } else if (e.key === "Enter" && open && shown[active]) {
+          } else if (e.key === "Enter" && open) {
             e.preventDefault();
-            pick(shown[active]);
+            if (shown[active]) pick(shown[active]);
           } else if (e.key === "Escape") {
-            setOpen(false);
-            setQuery(null);
+            close();
           }
         }}
       />
       {open && (
-        <ul className="picker-list" role="listbox" id={`${id}-list`}>
-          {shown.length === 0 && <li className="picker-none">No matches</li>}
+        <ul className={`picker-list${up ? " up" : ""}`} role="listbox" id={`${id}-list`} aria-label={aria}>
+          {shown.length === 0 && (
+            <li className="picker-none" role="presentation">
+              {options.length ? "No matches" : "Nothing to choose from"}
+            </li>
+          )}
           {shown.map((o, i) => (
             <li
               key={o.value}
@@ -583,10 +616,15 @@ export function SearchPicker({
                 pick(o);
               }}
             >
-              <span>{o.label}</span>
+              <span className={mono ? "mono" : undefined}>{o.label}</span>
               {o.hint && <span className="hint">{o.hint}</span>}
             </li>
           ))}
+          {found.length > shown.length && (
+            <li className="picker-none" role="presentation">
+              {num(found.length - shown.length)} more. Type to narrow the list.
+            </li>
+          )}
         </ul>
       )}
     </div>

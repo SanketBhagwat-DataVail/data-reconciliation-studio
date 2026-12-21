@@ -20,7 +20,7 @@ import {
 } from "./ui";
 import { Investigation } from "./investigate";
 import { ConsumptionBanner, EvidencePanel, MeasureInvestigation, measureCheckLabel } from "./measure_results";
-import { IssueList } from "./wizard";
+import { IssueList } from "./steps";
 
 export const POLL_MS = 5000;
 

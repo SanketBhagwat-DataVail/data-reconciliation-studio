@@ -192,6 +192,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 - Back, Next and Save stay visible at the bottom.
 - **Done when:** the user creates a row check and a measure check without help; the form still turns every saved config back into the same JSON (the existing round trip); plus the common done-when.
 
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`steps.tsx`, `wizard.tsx`, `measure.tsx`). All 15 saved configs open and save with the same settings; five older measure checks also get their workspace and model names filled in (labels only). Fixed on the way: excluding a column that exists on one side only was lost when a check was edited, which could fail its schema check. No API change.
+
 #### UI3. Run results page
 - A verdict banner at the top: a large VerdictBadge, the one-line "what was compared", and any limits text ("Passed with limits: …", "Couldn't compare: …").
 - Summary tiles: checks, differences and rows compared. Then the checks list, one row per check, each with its verdict.

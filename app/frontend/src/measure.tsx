@@ -1,8 +1,37 @@
 import { useEffect, useMemo, useState } from "react";
-import { ApiError, api, type ModelMeta, type ValidationReport } from "./api";
+import { api, type ModelMeta, type NamedId } from "./api";
 import { emptyTable, fullName, tableChosen, type TableSel } from "./form";
-import { ErrorState, Loading, PageHeader, useLoad, type Load } from "./ui";
-import { IssueList, Select, TablePicker } from "./wizard";
+import {
+  FieldIssues,
+  NameCard,
+  Problem,
+  ReviewChecks,
+  StepFooter,
+  StepTitle,
+  Stepper,
+  SummaryPart,
+  nameProblem,
+  numberProblem,
+  useSave,
+  useStepFocus,
+  useValidation,
+  type Place,
+  type Validation,
+} from "./steps";
+import {
+  Button,
+  Card,
+  ErrorState,
+  Icon,
+  Loading,
+  Notice,
+  PageHeader,
+  SearchPicker,
+  useLoad,
+  type Load,
+  type Option,
+} from "./ui";
+import { PickField, TablePicker } from "./wizard";
 
 // Measure check (consumption layer, PB4): Power BI model ↔ Databricks table, or model ↔ model.
 // No DAX or SQL is typed: dimensions are picked columns (with a date grain on the table
@@ -274,26 +303,84 @@ export function matchMeasure(measure: string, cols: Cols): Pick<MeasRow, "sFn" |
   return { sFn: fn, sColumn: pick?.name ?? "" };
 }
 
+// ---------- problems found in the form, per step ----------
+
+const dimMissing = (d: DimRow) => d.sRaw === null && !d.sColumn;
+const measMissing = (m: MeasRow, table: boolean) =>
+  table ? m.sRaw === null && m.sFn !== "count_rows" && !m.sColumn : !m.sMeasure;
+
+function stepProblems(f: MForm): string[][] {
+  const table = f.sourceKind === "table";
+  const name = nameProblem(f.name);
+  const sides = [
+    ...(table
+      ? tableChosen(f.sourceTable)
+        ? []
+        : ["Choose the Databricks table."]
+      : modelChosen(f.sourceModel)
+        ? []
+        : ["Choose the model to compare with."]),
+    ...(modelChosen(f.target) ? [] : ["Choose the Power BI model."]),
+  ];
+  if (!sides.length && sameModel(f)) sides.push("Pick two different models.");
+  return [
+    sides,
+    f.dims.some(dimMissing) ? ["Choose a match for every column of the grain."] : [],
+    [
+      ...(f.measures.length ? [] : ["Add at least one measure."]),
+      ...(f.measures.some((m) => measMissing(m, table)) ? ["Choose what each measure is compared with."] : []),
+      ...(f.measures.some((m) => numberProblem(m.absTol) || numberProblem(m.relTolPct))
+        ? ["Correct the marked tolerance."]
+        : []),
+    ],
+    name ? [name] : [],
+  ];
+}
+
+const sameModel = (f: MForm) =>
+  f.sourceKind === "model" && modelChosen(f.sourceModel) && f.sourceModel.dataset_id === f.target.dataset_id;
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/** The step and field a server issue is about: a side, or an alias of the grid. */
+export function locateMeasureIssue(field: string | null, config: any): Place | null {
+  if (!field) return null;
+  const mc = config.measure_check;
+  const parts = field.split(".");
+  if (field === "name") return { step: 3, slot: "name", value: config.name };
+  // A side's message can be about the whole grid (e.g. too many rows), so any change counts.
+  if (parts[0] === "source" || parts[0] === "target")
+    return { step: 0, slot: parts[0], value: [config[parts[0]], mc.dimensions, mc.measures] };
+  const i = Number(parts[2]);
+  const dim = parts[1] === "dimensions" ? mc.dimensions[i] : mc.dimensions.find((d: any) => d.alias === field);
+  if (dim) return { step: 1, slot: `dim:${dim.alias}`, value: dim };
+  const meas = parts[1] === "measures" ? mc.measures[i] : mc.measures.find((m: any) => m.alias === field);
+  if (meas) return { step: 2, slot: `measure:${meas.alias}`, value: meas };
+  return null;
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 // ---------- the page ----------
 
-export function MeasureWizard({ definitionId, config }: { definitionId?: string; config?: unknown }) {
+export function MeasureWizard({ definitionId, config: saved }: { definitionId?: string; config?: unknown }) {
   const editing = Boolean(definitionId);
-  const [form, setForm] = useState<MForm>(() => (config ? measureFormFrom(config) : emptyMForm()));
+  const [form, setForm] = useState<MForm>(() => (saved ? measureFormFrom(saved) : emptyMForm()));
   const [step, setStep] = useState(editing ? 1 : 0);
+  const [reached, setReached] = useState(editing ? STEPS.length - 1 : 0);
+  const [tried, setTried] = useState(false);
   const update = (p: Partial<MForm>) => setForm((f) => ({ ...f, ...p }));
   const table = form.sourceKind === "table";
   const t = form.target;
   const s = form.sourceModel;
 
-  const [targetMeta] = useLoad<ModelMeta | null>(
+  const [targetMeta, retryTarget] = useLoad<ModelMeta | null>(
     () => (step > 0 && modelChosen(t) ? api.powerbiMeta(t.connection, t.workspace_id, t.dataset_id) : Promise.resolve(null)),
     [step > 0, t.connection, t.workspace_id, t.dataset_id],
   );
-  const [sourceMeta] = useLoad<ModelMeta | null>(
+  const [sourceMeta, retrySource] = useLoad<ModelMeta | null>(
     () => (step > 0 && !table && modelChosen(s) ? api.powerbiMeta(s.connection, s.workspace_id, s.dataset_id) : Promise.resolve(null)),
     [step > 0, table, s.connection, s.workspace_id, s.dataset_id],
   );
-  const [sourceCols] = useLoad<Cols>(
+  const [sourceCols, retryCols] = useLoad<Cols>(
     () =>
       step > 0 && table && tableChosen(form.sourceTable)
         ? api.columns(fullName(form.sourceTable)).then((r) => r.items)
@@ -304,7 +391,7 @@ export function MeasureWizard({ definitionId, config }: { definitionId?: string;
   // A config saved outside the wizard may lack the names: look them up once, so the
   // saved version (and its runs) show the model by name.
   useEffect(() => {
-    if (!config) return;
+    if (!saved) return;
     const fill = async (side: "target" | "sourceModel") => {
       const m = form[side];
       if (!modelChosen(m) || (m.workspace_name && m.dataset_name)) return;
@@ -328,18 +415,47 @@ export function MeasureWizard({ definitionId, config }: { definitionId?: string;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const sidesChosen = modelChosen(t) && (table ? tableChosen(form.sourceTable) : modelChosen(s));
-  const sameModel = !table && modelChosen(s) && s.dataset_id === t.dataset_id;
-  const dimsOk = form.dims.every((d) => d.tColumn && (d.sRaw !== null || d.sColumn));
-  const measOk =
-    form.measures.length > 0 &&
-    form.measures.every(
-      (m) => m.target && (table ? m.sRaw !== null || m.sFn === "count_rows" || m.sColumn : m.sMeasure),
-    );
-  const canNext = [sidesChosen && !sameModel, dimsOk, measOk, true][step];
-  const loads = [targetMeta, table ? sourceCols : sourceMeta] as Load<unknown>[];
-  const loadError = loads.find((l) => l.state === "error") as { message: string } | undefined;
-  const loading = step > 0 && step < 3 && loads.some((l) => l.state === "loading");
+  const config = useMemo(() => toMeasureConfig(form), [form]);
+  const validation = useValidation(config, definitionId, step === 3, locateMeasureIssue);
+  const { saving, error: saveError, save } = useSave(config, definitionId, validation);
+  const problems = stepProblems(form);
+  useStepFocus(step);
+
+  const loads: { load: Load<unknown>; retry: () => void }[] = [
+    { load: targetMeta, retry: retryTarget },
+    table ? { load: sourceCols, retry: retryCols } : { load: sourceMeta, retry: retrySource },
+  ];
+  const needsData = step === 1 || step === 2;
+  const failed = needsData ? loads.filter((l) => l.load.state === "error") : [];
+  const loading = needsData && !failed.length && loads.some((l) => l.load.state === "loading");
+
+  const show = (i: number) => {
+    setTried(false);
+    setStep(i);
+    setReached((r) => Math.max(r, i));
+  };
+  /** Go to a step; the steps before it must be complete. */
+  const go = (to: number) => {
+    const blocked = problems.findIndex((p, i) => i >= step && i < to && p.length > 0);
+    if (blocked < 0) return show(to);
+    if (blocked !== step) show(blocked);
+    setTried(true);
+  };
+  const locked = (i: number) => editing && i === 0;
+  /** New sides: what was picked from the old ones no longer applies. */
+  const sides = (p: Partial<MForm>) => {
+    update({ ...p, dims: [], measures: [] });
+    setReached(0);
+  };
+  const steps = {
+    form,
+    update,
+    tried,
+    validation,
+    target: targetMeta.state === "ready" ? targetMeta.data : null,
+    source: sourceMeta.state === "ready" ? sourceMeta.data : null,
+    cols: sourceCols.state === "ready" ? sourceCols.data : [],
+  };
 
   return (
     <>
@@ -358,188 +474,200 @@ export function MeasureWizard({ definitionId, config }: { definitionId?: string;
               ]
         }
         title={editing ? `Edit ${form.name}` : "New measure check (consumption layer)"}
-        description="Compare a Power BI semantic model's measures with Databricks at a grain such as month × region. Measure checks complement row checks: they catch differences in what the model reports, not in single rows."
+        description={
+          editing
+            ? "Saving creates a new version. Earlier versions and their runs stay as they are."
+            : "Compare the measures of a Power BI semantic model with Databricks, for example sales by month × region."
+        }
+      />
+      <Stepper
+        steps={STEPS}
+        current={step}
+        reached={reached}
+        attention={validation.stepsWithErrors}
+        locked={locked}
+        onGo={go}
       />
 
-      <ol className="stepper">
-        {STEPS.map((label, i) => (
-          <li key={label} className={i === step ? "current" : i < step ? "done" : ""}>
-            <button
-              className="linkish"
-              disabled={i > step || (editing && i === 0)}
-              onClick={() => setStep(i)}
-            >
-              <span className="step-n">{i + 1}</span> {label}
-            </button>
-          </li>
-        ))}
-      </ol>
-
-      {loadError && <ErrorState message={loadError.message} />}
+      {failed.map(({ load, retry }, i) => (
+        <ErrorState key={i} message={(load as { message: string }).message} retry={retry} />
+      ))}
       {loading && <Loading label="Reading the model and the table" />}
 
       {step === 0 && (
-        <section className="panel">
+        <Card>
+          <StepTitle title="What to compare">
+            The model on the right should show the numbers of the table or model on the left.
+          </StepTitle>
+          <div className="segmented" role="radiogroup" aria-label="Compare the model with">
+            <KindRadio
+              on={table}
+              title="With a Databricks table"
+              hint="The gold table the model is built on, or its migrated copy."
+              onPick={() => sides({ sourceKind: "table" })}
+            />
+            <KindRadio
+              on={!table}
+              title="With another Power BI model"
+              hint="For example, the model before and after a migration."
+              onPick={() => sides({ sourceKind: "model" })}
+            />
+          </div>
           <div className="two">
-            <fieldset className="picker">
-              <legend>Compare with</legend>
-              <label className="check">
-                <input
-                  type="radio"
-                  checked={table}
-                  onChange={() => update({ sourceKind: "table", dims: [], measures: [] })}
-                />
-                <span>
-                  A Databricks table
-                  <span className="hint"> — the gold table the model is built on, or its migrated copy.</span>
-                </span>
-              </label>
-              <label className="check">
-                <input
-                  type="radio"
-                  checked={!table}
-                  onChange={() => update({ sourceKind: "model", dims: [], measures: [] })}
-                />
-                <span>
-                  Another Power BI model
-                  <span className="hint"> — e.g. the model before and after a migration.</span>
-                </span>
-              </label>
+            <div>
               {table ? (
                 <TablePicker
                   label="Databricks table"
-                  help="The table whose numbers the model should show."
+                  help="Only tables you can read are listed."
                   value={form.sourceTable}
-                  onChange={(v) => update({ sourceTable: v, dims: [], measures: [] })}
+                  missing={tried}
+                  onChange={(v) => sides({ sourceTable: v })}
                 />
               ) : (
                 <ModelPicker
                   label="Model to compare with"
                   value={form.sourceModel}
-                  onChange={(v) => update({ sourceModel: v, dims: [], measures: [] })}
+                  missing={tried}
+                  onChange={(v) => sides({ sourceModel: v })}
                 />
               )}
-            </fieldset>
-            <ModelPicker
-              label="Power BI semantic model"
-              value={form.target}
-              onChange={(v) => update({ target: v, dims: [], measures: [] })}
-            />
+              <FieldIssues issues={validation.at("source")} />
+            </div>
+            <div>
+              <ModelPicker
+                label="Power BI semantic model"
+                value={form.target}
+                missing={tried}
+                onChange={(v) => sides({ target: v })}
+              />
+              <FieldIssues issues={validation.at("target")} />
+              {sameModel(form) && <Problem>Pick two different models.</Problem>}
+            </div>
           </div>
-          {sameModel && <p className="field-error">Pick two different models.</p>}
-        </section>
+        </Card>
       )}
 
-      {step === 1 && !loading && targetMeta.state === "ready" && targetMeta.data && (
-        <GrainStep
-          form={form}
-          update={update}
-          target={targetMeta.data}
-          source={sourceMeta.state === "ready" ? sourceMeta.data : null}
-          cols={sourceCols.state === "ready" ? sourceCols.data : []}
-        />
+      {step === 1 && !loading && !failed.length && steps.target && <GrainStep {...steps} target={steps.target} />}
+      {step === 2 && !loading && !failed.length && steps.target && <MeasuresStep {...steps} target={steps.target} />}
+      {step === 3 && (
+        <>
+          <StepTitle title="Review and save">Read what this check will do, then save it.</StepTitle>
+          <NameCard
+            name={form.name}
+            description={form.description}
+            fixed={editing}
+            issues={validation.at("name")}
+            onChange={update}
+          />
+          <Summary form={form} update={update} onEdit={(i) => (locked(i) ? undefined : () => go(i))} />
+          <ReviewChecks
+            validation={validation}
+            config={config}
+            locate={locateMeasureIssue}
+            steps={STEPS}
+            canGo={(i) => !locked(i)}
+            onGo={go}
+            saveError={saveError}
+            hint="The app reads one row from each side and counts the rows at this grain, as you, through the connection."
+          />
+        </>
       )}
-      {step === 2 && !loading && targetMeta.state === "ready" && targetMeta.data && (
-        <MeasuresStep
-          form={form}
-          update={update}
-          target={targetMeta.data}
-          source={sourceMeta.state === "ready" ? sourceMeta.data : null}
-          cols={sourceCols.state === "ready" ? sourceCols.data : []}
-        />
-      )}
-      {step === 3 && <ReviewStep form={form} update={update} definitionId={definitionId} />}
 
-      <div className="actions">
-        {step > (editing ? 1 : 0) && (
-          <button className="btn" onClick={() => setStep(step - 1)}>
-            Back
-          </button>
-        )}
-        {step < 3 && (
-          <button
-            className="btn primary"
-            disabled={!canNext || loading || Boolean(loadError)}
-            onClick={() => setStep(step + 1)}
-          >
+      <StepFooter
+        hint={
+          step === 3
+            ? validation.fresh && !validation.report?.valid && "Fix the errors to save."
+            : tried && problems[step][0]
+        }
+      >
+        {step > (editing ? 1 : 0) && <Button onClick={() => go(step - 1)}>Back</Button>}
+        {step < 3 ? (
+          <Button variant="primary" disabled={loading || failed.length > 0} onClick={() => go(step + 1)}>
             Next
-          </button>
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            disabled={saving || validation.checking || !validation.fresh || !validation.report?.valid}
+            onClick={save}
+          >
+            {saving ? "Saving…" : editing ? "Save new version" : "Save measure check"}
+          </Button>
         )}
-        {step === 2 && !measOk && <span className="hint">Add at least one measure and fill in both sides.</span>}
-      </div>
+      </StepFooter>
     </>
   );
 }
 
 // ---------- step 1: what to compare ----------
 
-function ModelPicker(props: { label: string; value: ModelSel; onChange: (m: ModelSel) => void }) {
-  const { value: v, onChange } = props;
-  const none = Promise.resolve({ items: [] });
+function KindRadio(props: { on: boolean; title: string; hint: string; onPick: () => void }) {
+  return (
+    <label className={`segment${props.on ? " on" : ""}`}>
+      <input type="radio" name="source-kind" checked={props.on} onChange={props.onPick} />
+      <span>
+        {props.title}
+        <span className="hint block">{props.hint}</span>
+      </span>
+    </label>
+  );
+}
+
+function ModelPicker(props: {
+  label: string;
+  value: ModelSel;
+  missing: boolean;
+  onChange: (m: ModelSel) => void;
+}) {
+  const { value: v, onChange, missing } = props;
+  const none = Promise.resolve({ items: [] as NamedId[] });
   const [conns] = useLoad(api.powerbiConnections, []);
   const [wss] = useLoad(() => (v.connection ? api.powerbiWorkspaces(v.connection) : none), [v.connection]);
   const [mds] = useLoad(
     () => (v.connection && v.workspace_id ? api.powerbiModels(v.connection, v.workspace_id) : none),
     [v.connection, v.workspace_id],
   );
-  const status = (l: Load<unknown>) =>
-    l.state === "loading" ? "Loading…" : l.state === "error" ? `Error: ${l.message}` : null;
-  const connItems = conns.state === "ready" ? conns.data.items : [];
-  const wsItems = wss.state === "ready" ? wss.data.items : [];
-  const mdItems = mds.state === "ready" ? mds.data.items : [];
-  const err = [wss, mds].find((l) => l.state === "error") as { message: string } | undefined;
+  const named = (d: { items: NamedId[] }) => d.items.map((x) => ({ value: x.id, label: x.name }));
+  const nameOf = (l: typeof wss, id: string) =>
+    (l.state === "ready" && l.data.items.find((x) => x.id === id)?.name) || "";
 
   return (
     <fieldset className="picker">
       <legend>{props.label}</legend>
-      <p className="hint">
-        Read in place through a Power BI connection. You need access to the connection; ask a
-        connection admin if it isn't listed or is refused.
-      </p>
-      <Select
+      <p className="hint">Read in place through a Power BI connection you can use.</p>
+      <PickField
         label="Connection"
+        load={conns}
+        options={(d) => d.items.map((c) => ({ value: c.connection, label: c.connection, hint: c.comment }))}
         value={v.connection}
-        options={connItems.map((c) => c.connection)}
-        status={status(conns) ?? (connItems.length ? null : "No Power BI connections")}
+        missing={missing}
+        none="No Power BI connection you can use. Ask a connection admin."
         onChange={(connection) => onChange({ ...emptyModel, connection })}
       />
-      <label className="field">
-        <span>Workspace</span>
-        <select
-          value={v.workspace_id}
-          disabled={!v.connection}
-          onChange={(e) => {
-            const w = wsItems.find((x) => x.id === e.target.value);
-            onChange({ ...emptyModel, connection: v.connection, workspace_id: w?.id ?? "", workspace_name: w?.name ?? "" });
-          }}
-        >
-          <option value="">{(v.connection && status(wss)) || "Choose…"}</option>
-          {wsItems.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span>Semantic model</span>
-        <select
-          value={v.dataset_id}
-          disabled={!v.workspace_id}
-          onChange={(e) => {
-            const d = mdItems.find((x) => x.id === e.target.value);
-            onChange({ ...v, dataset_id: d?.id ?? "", dataset_name: d?.name ?? "" });
-          }}
-        >
-          <option value="">{(v.workspace_id && status(mds)) || "Choose…"}</option>
-          {mdItems.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {err && <p className="field-error">{err.message}</p>}
+      <PickField
+        label="Workspace"
+        load={wss}
+        options={named}
+        value={v.workspace_id}
+        valueLabel={v.workspace_name}
+        disabled={!v.connection}
+        missing={missing}
+        none="The connection's service principal isn't in any workspace."
+        onChange={(id) =>
+          onChange({ ...emptyModel, connection: v.connection, workspace_id: id, workspace_name: nameOf(wss, id) })
+        }
+      />
+      <PickField
+        label="Semantic model"
+        load={mds}
+        options={named}
+        value={v.dataset_id}
+        valueLabel={v.dataset_name}
+        disabled={!v.workspace_id}
+        missing={missing}
+        none="No semantic models in this workspace."
+        onChange={(id) => onChange({ ...v, dataset_id: id, dataset_name: nameOf(mds, id) })}
+      />
     </fieldset>
   );
 }
@@ -549,6 +677,8 @@ function ModelPicker(props: { label: string; value: ModelSel; onChange: (m: Mode
 interface StepProps {
   form: MForm;
   update: (p: Partial<MForm>) => void;
+  tried: boolean;
+  validation: Validation;
   target: ModelMeta;
   source: ModelMeta | null;
   cols: Cols;
@@ -557,8 +687,29 @@ interface StepProps {
 const modelCols = (m: ModelMeta) =>
   m.tables.flatMap((t) => t.columns.map((c) => ({ table: t.name, column: c.name, type: c.type, hidden: c.hidden || t.hidden })));
 const colKey = (table: string, column: string) => `${table}\u0000${column}`;
+const colOptions = (list: ReturnType<typeof modelCols>): Option[] =>
+  list.map((c) => ({
+    value: colKey(c.table, c.column),
+    label: `${c.table}[${c.column}]`,
+    hint: [c.type, c.hidden && "hidden"].filter(Boolean).join(", "),
+  }));
+/** Options that always include the saved value, even if the model no longer has it. */
+const withValue = (options: Option[], value: string, label = value): Option[] =>
+  !value || options.some((o) => o.value === value) ? options : [{ value, label, hint: "not found" }, ...options];
 
-function GrainStep({ form, update, target, source, cols }: StepProps) {
+/** An expression saved outside the wizard: shown as it is, until the user replaces it. */
+function SavedExpression({ text, onChange }: { text: string; onChange: () => void }) {
+  return (
+    <span className="saved-expr">
+      <span className="mono small">{text}</span>{" "}
+      <button type="button" className="link small" onClick={onChange}>
+        Replace
+      </button>
+    </span>
+  );
+}
+
+function GrainStep({ form, update, tried, validation: v, target, source, cols }: StepProps) {
   const table = form.sourceKind === "table";
   const tCols = modelCols(target);
   const sCols = source ? modelCols(source) : [];
@@ -582,73 +733,86 @@ function GrainStep({ form, update, target, source, cols }: StepProps) {
     update({ dims: i === null ? [...form.dims, row] : form.dims.map((d, j) => (j === i ? row : d)) });
   }
 
-  const options = (list: typeof tCols) =>
-    list.map((c) => (
-      <option key={colKey(c.table, c.column)} value={colKey(c.table, c.column)}>
-        {c.table}[{c.column}]{c.hidden ? " (hidden)" : ""}
-      </option>
-    ));
-
+  const unused = tCols.filter((c) => !form.dims.some((d) => d.tTable === c.table && d.tColumn === c.column));
   return (
-    <section className="panel">
-      <h2>Grain</h2>
-      <p className="hint">
-        The grain is the level the measures are compared at, e.g. month × region: one row per
-        combination. Pick a column of the model; its match on the other side is filled in by name,
-        and you can change it. No dimensions compares the grand totals.
-      </p>
+    <Card>
+      <StepTitle title="Grain">
+        The level the measures are compared at, for example month × region: one row per combination. Without
+        any column, only the grand totals are compared.
+      </StepTitle>
       {form.dims.length > 0 && (
-        <table className="grid">
+        <table className="grid compact pickers">
           <thead>
             <tr>
               <th>Model column</th>
               <th>{table ? "Table column" : "Column in the other model"}</th>
-              {table && <th>Grain</th>}
-              <th />
+              {table && <th>Date level</th>}
+              <th>
+                <span className="sr-only">Remove</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {form.dims.map((d, i) => (
               <tr key={i}>
-                <td>
-                  <select value={colKey(d.tTable, d.tColumn)} onChange={(e) => pickTarget(i, e.target.value)}>
-                    {options(tCols)}
-                  </select>
+                <td className="pick-cell">
+                  <SearchPicker
+                    label={`Model column ${i + 1}`}
+                    value={colKey(d.tTable, d.tColumn)}
+                    options={withValue(
+                      colOptions([...tCols.filter((c) => c.table === d.tTable && c.column === d.tColumn), ...unused]),
+                      colKey(d.tTable, d.tColumn),
+                      `${d.tTable}[${d.tColumn}]`,
+                    )}
+                    onChange={(key) => pickTarget(i, key)}
+                  />
+                  <FieldIssues issues={v.at(`dim:${d.alias}`)} />
                 </td>
-                <td>
+                <td className="pick-cell">
                   {d.sRaw !== null ? (
-                    <span className="mono small" title="Saved as an expression">
-                      {d.sRaw}{" "}
-                      <button className="linkish small" onClick={() => set(i, { sRaw: null })}>
-                        change
-                      </button>
-                    </span>
+                    <SavedExpression text={d.sRaw} onChange={() => set(i, { sRaw: null })} />
                   ) : table ? (
-                    <select value={d.sColumn} onChange={(e) => set(i, { sColumn: e.target.value })}>
-                      <option value="">Choose…</option>
-                      {cols.map((c) => (
-                        <option key={c.name} value={c.name}>
-                          {c.name} ({c.type})
-                        </option>
-                      ))}
-                    </select>
+                    <SearchPicker
+                      mono
+                      label={`Table column for ${d.tColumn}`}
+                      placeholder="Search or choose…"
+                      value={d.sColumn || null}
+                      invalid={tried && !d.sColumn}
+                      options={withValue(cols.map((c) => ({ value: c.name, label: c.name, hint: c.type })), d.sColumn)}
+                      onChange={(sColumn) => set(i, { sColumn })}
+                    />
                   ) : (
-                    <select
-                      value={colKey(d.sTable, d.sColumn)}
-                      onChange={(e) => {
-                        const [st, sc] = e.target.value.split("\u0000");
-                        set(i, { sTable: st, sColumn: sc ?? "" });
+                    <SearchPicker
+                      label={`Column in the other model for ${d.tColumn}`}
+                      placeholder="Search or choose…"
+                      value={d.sColumn ? colKey(d.sTable, d.sColumn) : null}
+                      invalid={tried && !d.sColumn}
+                      options={withValue(
+                        colOptions(sCols),
+                        d.sColumn ? colKey(d.sTable, d.sColumn) : "",
+                        `${d.sTable}[${d.sColumn}]`,
+                      )}
+                      onChange={(key) => {
+                        const [sTable, sColumn] = key.split("\u0000");
+                        set(i, { sTable, sColumn });
                       }}
-                    >
-                      <option value={colKey("", "")}>Choose…</option>
-                      {options(sCols)}
-                    </select>
+                    />
                   )}
+                  {dimMissing(d) &&
+                    (tried ? (
+                      <Problem>Choose the matching column.</Problem>
+                    ) : (
+                      <span className="hint">No match found by name. Choose one.</span>
+                    ))}
                 </td>
                 {table && (
                   <td>
                     {d.sRaw === null && (
-                      <select value={d.sGrain} onChange={(e) => set(i, { sGrain: e.target.value as Grain })}>
+                      <select
+                        aria-label={`Date level for ${d.tColumn}`}
+                        value={d.sGrain}
+                        onChange={(e) => set(i, { sGrain: e.target.value as Grain })}
+                      >
                         {GRAINS.map((g) => (
                           <option key={g.value} value={g.value}>
                             {g.label}
@@ -658,36 +822,42 @@ function GrainStep({ form, update, target, source, cols }: StepProps) {
                     )}
                   </td>
                 )}
-                <td>
-                  <button className="btn" onClick={() => update({ dims: form.dims.filter((_, j) => j !== i) })}>
+                <td className="row-action">
+                  <Button
+                    size="small"
+                    aria-label={`Remove ${d.tColumn}`}
+                    onClick={() => update({ dims: form.dims.filter((_, j) => j !== i) })}
+                  >
                     Remove
-                  </button>
+                  </Button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      <label className="field narrow">
-        <span>Add a dimension</span>
-        <select value="" onChange={(e) => pickTarget(null, e.target.value)}>
-          <option value="">Choose a model column…</option>
-          {options(tCols.filter((c) => !form.dims.some((d) => d.tTable === c.table && d.tColumn === c.column)))}
-        </select>
-      </label>
-      {table && (
-        <p className="hint">
-          Grain turns a date or timestamp into its day, month, quarter or year, to line up with a
-          model column such as Month.
-        </p>
-      )}
-    </section>
+      <div className="field narrow">
+        <span>Add a column to the grain</span>
+        <SearchPicker
+          label="Add a column to the grain"
+          placeholder="Search the model's columns…"
+          value={null}
+          options={colOptions(unused)}
+          onChange={(key) => pickTarget(null, key)}
+        />
+        <span className="hint">
+          {table
+            ? "Its table column is filled in by name. Date level turns a date into its month, quarter or year, to match a model column such as Month."
+            : "Its match in the other model is filled in by name, and you can change it."}
+        </span>
+      </div>
+    </Card>
   );
 }
 
 // ---------- step 3: measures ----------
 
-function MeasuresStep({ form, update, target, source, cols }: StepProps) {
+function MeasuresStep({ form, update, tried, validation: v, target, source, cols }: StepProps) {
   const table = form.sourceKind === "table";
   const set = (i: number, p: Partial<MeasRow>) =>
     update({ measures: form.measures.map((m, j) => (j === i ? { ...m, ...p } : m)) });
@@ -710,63 +880,72 @@ function MeasuresStep({ form, update, target, source, cols }: StepProps) {
     update({ measures: i === null ? [...form.measures, row] : form.measures.map((m, j) => (j === i ? row : m)) });
   }
 
-  const measureOptions = (meta: ModelMeta) =>
-    meta.measures.map((m) => (
-      <option key={m.name} value={m.name}>
-        {m.name}
-        {m.time_intelligence ? ` — ${m.time_intelligence}` : ""}
-        {m.hidden ? " (hidden)" : ""}
-      </option>
-    ));
+  const options = (list: ModelMeta["measures"]): Option[] =>
+    list.map((m) => ({
+      value: m.name,
+      label: m.name,
+      hint: [m.time_intelligence, m.hidden && "hidden"].filter(Boolean).join(", "),
+    }));
+  const unused = target.measures.filter((x) => !form.measures.some((m) => m.target === x.name));
   const numeric = cols.filter((c) => NUMERIC.test(c.type));
 
   return (
-    <section className="panel">
-      <h2>Measures</h2>
-      <p className="hint">
-        Each model measure is compared with {table ? "an aggregate of a table column" : "a measure of the other model"}{" "}
-        at the grain. A tolerance lets small differences pass: a difference passes when it is at
-        most the absolute amount plus the percentage of the model's value.
-      </p>
+    <Card>
+      <StepTitle title="Measures">
+        Each measure of the model is compared with{" "}
+        {table ? "a total computed from the table" : "a measure of the other model"}, for every row of the grain.
+      </StepTitle>
       {form.measures.length > 0 && (
-        <table className="grid">
+        <table className="grid compact pickers">
           <thead>
             <tr>
               <th>Model measure</th>
               <th>{table ? "Computed from the table" : "Measure in the other model"}</th>
-              <th>Tolerance</th>
-              <th />
+              <th>Allowed difference (±)</th>
+              <th>
+                <span className="sr-only">Remove</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {form.measures.map((m, i) => {
               const tKind = ti(target, m.target);
               const sKind = table ? null : ti(source, m.sMeasure);
+              const tol = numberProblem(m.absTol) ?? numberProblem(m.relTolPct);
+              const issues = v.at(`measure:${m.alias}`);
+              const missing = measMissing(m, table);
               return (
                 <tr key={i}>
-                  <td>
-                    <select value={m.target} onChange={(e) => pickTarget(i, e.target.value)}>
-                      {measureOptions(target)}
-                    </select>
-                    {tKind !== sKind && (
-                      <p className="field-error small">
-                        {tKind ? `This is a ${tKind} measure` : `The other side is a ${sKind} measure`}: a
-                        plain {table ? "aggregate" : "measure"} won't match it. Compare it with a measure
-                        that has the same time logic, or pick the base measure.
-                      </p>
-                    )}
-                  </td>
-                  <td>
-                    {m.sRaw !== null ? (
-                      <span className="mono small" title="Saved as an expression">
-                        {m.sRaw}{" "}
-                        <button className="linkish small" onClick={() => set(i, { sRaw: null })}>
-                          change
-                        </button>
+                  <td className="pick-cell">
+                    <SearchPicker
+                      label={`Model measure ${i + 1}`}
+                      value={m.target}
+                      options={withValue(
+                        options([...target.measures.filter((x) => x.name === m.target), ...unused]),
+                        m.target,
+                      )}
+                      onChange={(name) => pickTarget(i, name)}
+                    />
+                    {tKind !== sKind && !issues.length && (
+                      <span className="field-issue warn">
+                        <Icon name="notCompared" />{" "}
+                        {tKind ? `This is a ${tKind} measure` : `The other side is a ${sKind} measure`}: a plain{" "}
+                        {table ? "total" : "measure"} won't match it. Compare it with a measure that has the same
+                        time logic, or pick the base measure.
                       </span>
+                    )}
+                    <FieldIssues issues={issues} />
+                  </td>
+                  <td className="pick-cell">
+                    {m.sRaw !== null ? (
+                      <SavedExpression text={m.sRaw} onChange={() => set(i, { sRaw: null })} />
                     ) : table ? (
-                      <span className="agg">
-                        <select value={m.sFn} onChange={(e) => set(i, { sFn: e.target.value as Fn })}>
+                      <div className="agg-stack">
+                        <select
+                          aria-label={`How ${m.target} is computed from the table`}
+                          value={m.sFn}
+                          onChange={(e) => set(i, { sFn: e.target.value as Fn })}
+                        >
                           {FNS.map((f) => (
                             <option key={f.value} value={f.value}>
                               {f.label}
@@ -774,35 +953,51 @@ function MeasuresStep({ form, update, target, source, cols }: StepProps) {
                           ))}
                         </select>
                         {m.sFn !== "count_rows" && (
-                          <select value={m.sColumn} onChange={(e) => set(i, { sColumn: e.target.value })}>
-                            <option value="">Choose…</option>
-                            {(m.sFn === "count" || m.sFn === "min" || m.sFn === "max" ? cols : numeric).map((c) => (
-                              <option key={c.name} value={c.name}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
+                          <SearchPicker
+                            mono
+                            label={`Table column for ${m.target}`}
+                            placeholder="Search or choose…"
+                            value={m.sColumn || null}
+                            invalid={tried && missing}
+                            options={withValue(
+                              (m.sFn === "count" || m.sFn === "min" || m.sFn === "max" ? cols : numeric).map((c) => ({
+                                value: c.name,
+                                label: c.name,
+                                hint: c.type,
+                              })),
+                              m.sColumn,
+                            )}
+                            onChange={(sColumn) => set(i, { sColumn })}
+                          />
                         )}
-                      </span>
+                      </div>
                     ) : (
-                      source && (
-                        <select value={m.sMeasure} onChange={(e) => set(i, { sMeasure: e.target.value })}>
-                          <option value="">Choose…</option>
-                          {measureOptions(source)}
-                        </select>
-                      )
+                      <SearchPicker
+                        label={`Measure in the other model for ${m.target}`}
+                        placeholder="Search or choose…"
+                        value={m.sMeasure || null}
+                        invalid={tried && missing}
+                        options={withValue(options(source?.measures ?? []), m.sMeasure)}
+                        onChange={(sMeasure) => set(i, { sMeasure })}
+                      />
                     )}
+                    {missing &&
+                      (tried ? (
+                        <Problem>Choose a {table ? "column" : "measure"}.</Problem>
+                      ) : (
+                        <span className="hint">No match found by name. Choose one.</span>
+                      ))}
                   </td>
                   <td>
                     <span className="suffix">
-                      ±
                       <input
                         className="narrow-input"
                         inputMode="decimal"
                         placeholder="0"
                         value={m.absTol}
                         onChange={(e) => set(i, { absTol: e.target.value })}
-                        aria-label="Absolute tolerance"
+                        aria-label={`Allowed difference for ${m.target}, as an amount`}
+                        aria-invalid={Boolean(numberProblem(m.absTol))}
                       />
                       +
                       <input
@@ -811,18 +1006,21 @@ function MeasuresStep({ form, update, target, source, cols }: StepProps) {
                         placeholder="0"
                         value={m.relTolPct}
                         onChange={(e) => set(i, { relTolPct: e.target.value })}
-                        aria-label="Relative tolerance in percent"
+                        aria-label={`Allowed difference for ${m.target}, in percent`}
+                        aria-invalid={Boolean(numberProblem(m.relTolPct))}
                       />
                       %
                     </span>
+                    {tol && <Problem>{tol}</Problem>}
                   </td>
-                  <td>
-                    <button
-                      className="btn"
+                  <td className="row-action">
+                    <Button
+                      size="small"
+                      aria-label={`Remove ${m.target}`}
                       onClick={() => update({ measures: form.measures.filter((_, j) => j !== i) })}
                     >
                       Remove
-                    </button>
+                    </Button>
                   </td>
                 </tr>
               );
@@ -830,150 +1028,111 @@ function MeasuresStep({ form, update, target, source, cols }: StepProps) {
           </tbody>
         </table>
       )}
-      <label className="field narrow">
+      {form.measures.length > 0 && (
+        <p className="hint after-table">
+          A difference passes when it is at most the amount plus the percentage of the model's value. Leave both
+          empty to accept no difference.
+        </p>
+      )}
+      <div className={`field narrow${tried && !form.measures.length ? " has-error" : ""}`}>
         <span>Add a measure</span>
-        <select value="" onChange={(e) => pickTarget(null, e.target.value)}>
-          <option value="">Choose a model measure…</option>
-          {measureOptions({ ...target, measures: target.measures.filter((x) => !form.measures.some((m) => m.target === x.name)) })}
-        </select>
-      </label>
-    </section>
+        <SearchPicker
+          label="Add a measure"
+          placeholder="Search the model's measures…"
+          value={null}
+          invalid={tried && !form.measures.length}
+          options={options(unused)}
+          onChange={(name) => pickTarget(null, name)}
+        />
+        {tried && !form.measures.length && <Problem>Add at least one measure.</Problem>}
+      </div>
+    </Card>
   );
 }
 
 // ---------- step 4: review ----------
 
-function ReviewStep(props: { form: MForm; update: (p: Partial<MForm>) => void; definitionId?: string }) {
-  const { form, update, definitionId } = props;
-  const config = useMemo(() => toMeasureConfig(form), [form]);
-  const [report, setReport] = useState<ValidationReport | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const key = JSON.stringify(config);
+const modelLabel = (m: ModelSel) => `${m.workspace_name || m.workspace_id} / ${m.dataset_name || m.dataset_id}`;
 
-  useEffect(() => {
-    let live = true;
-    const t = setTimeout(async () => {
-      setChecking(true);
-      try {
-        const r = await api.validate(config, false, definitionId);
-        if (live) setReport(r);
-      } catch (e) {
-        if (live)
-          setReport({
-            valid: false,
-            issues: [{ severity: "error", message: (e as Error).message, field: null }],
-            routing: null,
-            config: null,
-          });
-      } finally {
-        if (live) setChecking(false);
-      }
-    }, 500);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+function dimText(d: DimRow, table: boolean): string {
+  if (!table) return `${d.sTable}[${d.sColumn}]`;
+  if (d.sRaw !== null) return d.sRaw;
+  return d.sGrain ? `${d.sColumn}, by ${d.sGrain}` : d.sColumn;
+}
 
-  async function save() {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const r = await api.save(config, definitionId);
-      if (r.schedule_warning) sessionStorage.setItem("recon.notice", r.schedule_warning);
-      window.location.hash = `#/definitions/${r.definition_id}?saved=${r.created ? r.version : 0}`;
-    } catch (e) {
-      const body = e instanceof ApiError ? (e.body as ValidationReport | null) : null;
-      if (body?.issues) setReport({ ...body, valid: false });
-      setSaveError((e as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
+function measText(m: MeasRow, table: boolean): string {
+  if (!table) return m.sMeasure;
+  if (m.sRaw !== null) return m.sRaw;
+  const fn = FNS.find((f) => f.value === m.sFn)!.label;
+  return m.sFn === "count_rows" ? fn : `${fn} ${m.sColumn}`;
+}
 
-  const label = (m: ModelSel) => `${m.workspace_name || m.workspace_id} / ${m.dataset_name || m.dataset_id}`;
+function tolText(m: MeasRow): string {
+  const parts = [Number(m.absTol) > 0 && m.absTol.trim(), Number(m.relTolPct) > 0 && `${m.relTolPct.trim()}%`];
+  return parts.filter(Boolean).join(" + ") || "0";
+}
+
+function Summary(props: {
+  form: MForm;
+  update: (p: Partial<MForm>) => void;
+  onEdit: (step: number) => (() => void) | undefined;
+}) {
+  const { form, update, onEdit } = props;
+  const table = form.sourceKind === "table";
   return (
-    <section className="panel">
-      <div className="two">
-        <label className="field">
-          <span>Name</span>
-          <input
-            className="mono"
-            value={form.name}
-            disabled={Boolean(definitionId)}
-            onChange={(e) => update({ name: e.target.value })}
-          />
-          <span className="hint">Letters, digits and underscores. Can't be changed later.</span>
-        </label>
-        <label className="field">
-          <span>Description</span>
-          <input value={form.description} onChange={(e) => update({ description: e.target.value })} />
-        </label>
-      </div>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={form.blankEqualsZero}
-          onChange={(e) => update({ blankEqualsZero: e.target.checked })}
-        />
-        <span>
-          Treat a blank as zero
-          <span className="hint">
-            {" "}
-            — Power BI leaves out rows whose measures are all blank, so a row of zeros on one side
-            and no row on the other count as equal.
-          </span>
-        </span>
-      </label>
-
-      <dl className="facts">
+    <Card title="Summary">
+      <SummaryPart title="Sides" onEdit={onEdit(0)}>
         <div>
-          <dt>Compared with</dt>
-          <dd className="mono">{form.sourceKind === "table" ? fullName(form.sourceTable) : label(form.sourceModel)}</dd>
+          <span className="hint">{table ? "Databricks" : "Power BI"}</span>{" "}
+          <span className="mono">{table ? fullName(form.sourceTable) : modelLabel(form.sourceModel)}</span>
         </div>
         <div>
-          <dt>Model</dt>
-          <dd className="mono">{label(form.target)}</dd>
+          <span className="hint">Power BI</span> <span className="mono">{modelLabel(form.target)}</span>
+          <span className="hint"> through {form.target.connection}</span>
         </div>
-        <div>
-          <dt>Grain</dt>
-          <dd>{form.dims.map((d) => d.tColumn).join(" × ") || "grand total"}</dd>
-        </div>
-        <div>
-          <dt>Measures</dt>
-          <dd>{form.measures.map((m) => m.target).join(", ")}</dd>
-        </div>
-      </dl>
-
-      <h2>
-        Checks before saving{" "}
-        {checking && (
-          <span className="hint inline">
-            <span className="spinner" aria-hidden /> Checking both sides…
-          </span>
+        {table && form.sourceFilter && (
+          <div>
+            <span className="hint">Table rows where</span> <span className="mono">{form.sourceFilter}</span>
+          </div>
         )}
-      </h2>
-      <p className="hint">
-        The app reads one row from each side and counts the rows at this grain, as you, through the
-        connection.
-      </p>
-      {report && <IssueList issues={report.issues} />}
-
-      <details className="config">
-        <summary>Configuration (JSON)</summary>
-        <pre>{JSON.stringify(report?.config ?? config, null, 2)}</pre>
-      </details>
-
-      {saveError && <p className="field-error">{saveError}</p>}
-      <div className="actions">
-        <button className="btn primary" disabled={saving || checking || !report?.valid} onClick={save}>
-          {saving ? "Saving…" : definitionId ? "Save new version" : "Save measure check"}
-        </button>
-        {report && !report.valid && <span className="hint">Fix the errors above to save.</span>}
-      </div>
-    </section>
+      </SummaryPart>
+      <SummaryPart title="Grain" onEdit={onEdit(1)}>
+        {form.dims.length
+          ? form.dims.map((d) => (
+              <div key={d.alias}>
+                {d.tTable}[{d.tColumn}] <span className="hint">↔</span> {dimText(d, table)}
+              </div>
+            ))
+          : "Grand totals only"}
+      </SummaryPart>
+      <SummaryPart title="Measures" onEdit={onEdit(2)}>
+        {form.measures.map((m) => (
+          <div key={m.alias}>
+            {m.target} <span className="hint">↔</span> {measText(m, table)}{" "}
+            <span className="hint">allowed difference ± {tolText(m)}</span>
+          </div>
+        ))}
+      </SummaryPart>
+      <SummaryPart title="Blanks">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={form.blankEqualsZero}
+            onChange={(e) => update({ blankEqualsZero: e.target.checked })}
+          />
+          <span>
+            Treat a blank as zero
+            <span className="hint block">
+              Power BI leaves out rows whose measures are all blank. With this on, a row of zeros on one side and no
+              row on the other count as equal.
+            </span>
+          </span>
+        </label>
+      </SummaryPart>
+      <Notice title="This checks the consumption layer.">
+        It shows whether the reports match the data, at this grain. It doesn't replace a row check, which finds
+        single rows that are missing or different.
+      </Notice>
+    </Card>
   );
 }
