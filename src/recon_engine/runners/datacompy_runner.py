@@ -7,10 +7,11 @@ from functools import reduce
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
+from recon_engine.align import select_lists
 from recon_engine.models import ReconConfig
 from recon_engine.plan import ColumnPlan
 from recon_engine.runners import EngineError, EngineResult
-from recon_engine.spark_ops import masked_value, mismatch_condition, missing_rows
+from recon_engine.spark_ops import is_numeric, masked_value, mismatch_condition, missing_rows
 
 
 def _col_ref(columns: list[str], name: str, side: str) -> str:
@@ -26,7 +27,6 @@ def run(
     tgt: DataFrame,
     config: ReconConfig,
     plan: ColumnPlan,
-    target_types: dict[str, str],
 ) -> EngineResult:
     from datacompy import SparkSQLCompare
 
@@ -55,7 +55,18 @@ def run(
     if rel_tol:
         kwargs["rel_tol"] = rel_tol
 
-    cmp = SparkSQLCompare(spark, src, tgt, **kwargs)
+    # Missing rows below still come from the untouched sides.
+    src_types, tgt_types = dict(src.dtypes), dict(tgt.dtypes)
+    src_exprs, tgt_exprs = select_lists(plan.all_columns, plan.key_columns, src_types, tgt_types)
+    aligned_src, aligned_tgt = src.selectExpr(*src_exprs), tgt.selectExpr(*tgt_exprs)
+    aligned_types = dict(aligned_tgt.dtypes)
+    warnings = [
+        f"{c}: the tolerance isn't applied, because one side holds text"
+        for c in plan.compare_columns
+        if c.lower() in tolerances and not is_numeric(aligned_types[c])
+    ]
+
+    cmp = SparkSQLCompare(spark, aligned_src, aligned_tgt, **kwargs)
     report = cmp.build_report_data().to_dict()
     rs = report["row_summary"]
     per_column = {
@@ -79,7 +90,7 @@ def run(
     for c in plan.compare_columns:
         s = F.col(_col_ref(cols, c, "source"))
         t = F.col(_col_ref(cols, c, "target"))
-        cond = mismatch_condition(s, t, target_types[c], tolerances.get(c.lower()), config.options)
+        cond = mismatch_condition(s, t, aligned_types[c], tolerances.get(c.lower()), config.options)
         part = am.where(cond)
         if cap is not None:
             part = part.limit(cap)
@@ -110,4 +121,5 @@ def run(
         value_detail=value_detail,
         missing_detail=missing_detail,
         detail_complete=full or largest <= config.mismatch_sample_cap,
+        warnings=warnings,
     )

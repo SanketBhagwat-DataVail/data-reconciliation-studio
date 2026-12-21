@@ -32,12 +32,12 @@ With `engine: "auto"` (the default):
 | Situation | Engine |
 |---|---|
 | A SQL Server source (always; join keys required) | DataComPy, through the connection's foreign catalog |
-| `full_detail: true` (a complete exception file is wanted) | DataComPy |
-| `ignore_case` / `ignore_spaces` with join keys | DataComPy |
-| `ignore_case` / `ignore_spaces` without join keys | Lakebridge, with a warning that the options are ignored |
-| Otherwise | Lakebridge |
+| Join keys are set | DataComPy |
+| No join keys | Lakebridge (keyless row-hash checks, not in the runner yet); `ignore_case` / `ignore_spaces` are ignored, with a warning |
 
-DataComPy covers the two main Lakebridge gaps: it supports case- and space-insensitive comparison, and it returns complete mismatch output where Lakebridge returns samples. Lakebridge is still needed for keyless row-hash checks. For SQL Server sources it gave false failures in spike S6 (every `datetime2` value differed; NULL rows were lost by case-insensitive transformations), so they always use DataComPy. Details are in [PLAN.md](PLAN.md#2-verified-baseline-docs-checked-december-2026) and [spike/FINDINGS.md](spike/FINDINGS.md).
+A config that names `"engine": "lakebridge"` keeps it (Databricks sources only).
+
+DataComPy covers the two main Lakebridge gaps: it supports case- and space-insensitive comparison, and it returns complete mismatch output where Lakebridge returns samples. That is why it is the default. Lakebridge is kept for keyless row-hash checks, and for very large external tables once it has been tested on that system. For SQL Server sources it gave false failures in spike S6 (every `datetime2` value differed; NULL rows were lost by case-insensitive transformations), so they always use DataComPy. Details are in [PLAN.md](PLAN.md#2-verified-baseline-docs-checked-december-2026) and [spike/FINDINGS.md](spike/FINDINGS.md).
 
 ## The app
 
@@ -45,7 +45,7 @@ The `recon-studio` Databricks App ([app/](app/)) shows reconciliations with thei
 
 **Run now** starts the runner job for the latest version (or, from a run, "Run again" with that run's version). The run history shows queued and running runs live, who or what started each one, and lets you cancel an active run. A **schedule** (one per reconciliation: hourly, daily, weekdays, weekly or a Quartz cron, in any time zone) runs the latest version and emails chosen addresses when a run fails a check or stops with an error.
 
-**Verdicts.** Each check ends Passed, Failed, Couldn't compare (with the reason, e.g. duplicate keys) or Passed with limits (e.g. "trailing spaces not compared" on Lakebridge, "detail is a sample"), and the run takes its worst check's verdict. The run page also says in one line what was compared: tables, row counts, key, filters, Delta versions, read time and engine.
+**Verdicts.** Each check ends Passed, Failed, Couldn't compare (with the reason, e.g. duplicate keys) or Passed with limits (e.g. "trailing spaces not compared" on Lakebridge, "differences below a microsecond not compared" on SQL Server date-times with 7 digits, "detail is a sample"), and the run takes its worst check's verdict. The run page also says in one line what was compared: tables, row counts, key, filters, Delta versions, read time and engine.
 
 **Investigating a run.** A run's page lists the columns with the most differences and every kind of difference (value differs, missing on either side, duplicate key) with its full count from the checks and the rows stored. Clicking one shows its rows, filterable by kind, column and an exact key value, 50 to a page. **Download CSV** exports the rows matching the filters (up to 100,000). Each run and each group says whether its stored rows are complete or a sample: Lakebridge stores up to the sample cap per kind of difference, so its per-column counts on a sampled run are lower bounds (shown as "≥"). DataComPy stores up to the cap per column, or everything with `full_detail`.
 
@@ -124,7 +124,7 @@ databricks bundle run recon_runner \
 
 Before you deploy elsewhere, change `workspace.host` in [databricks.yml](databricks.yml) to point at your workspace. The bundle variables `catalog`, `schema`, `results_schema` and `seed_rows` default to `sandbox` / `recon_test` / `recon_results` / 10M. To check the results of a run, compare them against the expected values in [tests/integration/README.md](tests/integration/README.md).
 
-Engine versions are pinned in the runner job environment: `datacompy>=1.3,<2` and `databricks-labs-lakebridge==0.17.0`, on serverless environment v4. Lakebridge is pinned on purpose, because its config and output formats change between releases.
+Engine versions are pinned in the runner job environment: `datacompy==1.3.0` and `databricks-labs-lakebridge==0.17.0`, on serverless environment v4. The pins are on purpose: Lakebridge changes its config and output formats between releases, and the type rules in `align.py` were written for DataComPy 1.3.0.
 
 ## Known limits and security notes
 

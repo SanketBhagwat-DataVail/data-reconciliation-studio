@@ -1,4 +1,5 @@
-"""Engine routing rule (PLAN.md section 4). Lakebridge is the default engine."""
+"""Engine routing rule (PLAN.md section 4). DataComPy compares every check with join keys;
+Lakebridge is left for keyless row-hash checks and configs that name it."""
 
 from __future__ import annotations
 
@@ -47,17 +48,10 @@ def route(config: ReconConfig) -> RoutingDecision:
             )
         return RoutingDecision(Engine.LAKEBRIDGE, ["engine set explicitly"], warnings)
 
-    # engine == auto
-    if config.full_detail:
-        return RoutingDecision(Engine.DATACOMPY, ["complete exception file requested"])
-    if needs_insensitive and config.join_keys:
-        return RoutingDecision(
-            Engine.DATACOMPY, ["case/space-insensitive comparison is not supported by Lakebridge"]
-        )
+    # engine == auto (user decision 2026-12-21, PLAN §8 #17)
+    if config.join_keys:
+        return RoutingDecision(Engine.DATACOMPY, ["join keys set: compared with datacompy"])
+    warnings = []
     if needs_insensitive:
-        return RoutingDecision(
-            Engine.LAKEBRIDGE,
-            ["no join keys, so datacompy cannot run"],
-            ["case/space-insensitive options are ignored by Lakebridge row-hash checks"],
-        )
-    return RoutingDecision(Engine.LAKEBRIDGE, ["default engine"])
+        warnings.append("case/space-insensitive options are ignored by Lakebridge row-hash checks")
+    return RoutingDecision(Engine.LAKEBRIDGE, ["no join keys, so datacompy cannot run"], warnings)

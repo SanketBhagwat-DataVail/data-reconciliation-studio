@@ -9,8 +9,17 @@ def cfg(**overrides) -> ReconConfig:
     return ReconConfig.model_validate(base(**overrides))
 
 
-def test_default_is_lakebridge():
-    assert route(cfg()).engine == Engine.LAKEBRIDGE
+def test_join_keys_route_to_datacompy():
+    assert route(cfg()).engine == Engine.DATACOMPY
+
+
+def test_keyless_stays_lakebridge():
+    d = route(cfg(join_keys=[], checks={"column_compare": False, "row_hash": True}))
+    assert d.engine == Engine.LAKEBRIDGE and not d.warnings
+
+
+def test_explicit_lakebridge_is_kept():
+    assert route(cfg(engine="lakebridge")).engine == Engine.LAKEBRIDGE
 
 
 def test_full_detail_routes_to_datacompy():

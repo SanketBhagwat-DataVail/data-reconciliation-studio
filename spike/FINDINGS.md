@@ -368,6 +368,37 @@ Demo `pb5_sales_demo`, saved and run from the app (run 934746816010358): Sales A
 - **Docs:** `docs/POWERBI_ADMIN.md` for the client's Power BI admin (tenant settings, workspace role, capacity, what is supported); RUNBOOK §6a Power BI rotation and §7 audit actions.
 - **Browser walk-through:** done by the user on 2026-12-18 (measure wizard, run page, hotspots, evidence, both CSVs); no problems found. Phase 2a is complete.
 
+## DataComPy as the default engine, and the SQL Server date-time limit (2026-12-21)
+
+Trial runs of the new code on dev, from a separate folder and results schema (removed afterwards); the app was not deployed.
+
+**Existing automatic checks that move from Lakebridge to DataComPy** (same seeded 10M-row tables, no data change):
+
+| Check | Lakebridge, before | DataComPy, trial |
+|---|---|---|
+| `orders_ui_demo` | Failed; 40,000 rows differ; counts per column from a sample; 124 s | Failed; 50,000 rows differ; exact counts; 96 s |
+| `orders_wizard_demo` | Failed; 40,000; 115 s | Failed; 50,000; 122 s |
+| `orders_within_limits` | **Passed with limits**; 40,000; 109 s | **Passed**; 50,000 (within its 1% threshold); 107 s with the final code |
+
+- The extra 10,000 rows are the seeded trailing-space differences in `customer_name`, which Lakebridge never reports.
+- **A verdict can change without a data change.** On a 3-row table whose only difference is one trailing space: Lakebridge "Passed with limits", DataComPy "Failed". `ignore_spaces` on the check brings the pass back.
+
+**DataComPy 1.3.0 compares some column types wrongly** (found in its source, then confirmed on dev):
+
+| Pair | DataComPy alone | Now (`src/recon_engine/align.py`) |
+|---|---|---|
+| `BIGINT` 9007199254740993 vs …992 | **Reported equal** (whole numbers are cast to double) | Differs |
+| Unreadable text vs a NULL date | Equal (`TRY_CAST` gives NULL; from the source, not run before the fix) | Differs |
+| Whole number, decimal or boolean vs the same value as text | Every row differs | Equal |
+| Identical structs | Every row differs | Equal |
+| Identical maps | Every row differs, then the run stops with an error | Equal |
+
+- The `BIGINT` case also applied to earlier DataComPy runs, SQL Server ones included: only values above 2^53 (about 9 × 10^15) in columns that aren't join keys. The seeded data has none.
+- Lakebridge on the same table: right on `BIGINT`, but every filled date-against-timestamp value differs, and it stops with an error on a struct column.
+- Not covered: `BIGINT` against `DOUBLE` stays a floating-point comparison. A tolerance isn't applied when one side holds text; the run shows a warning.
+
+**SQL Server date-times:** the runner reads `DATETIME_PRECISION` from `INFORMATION_SCHEMA.COLUMNS` with `remote_query`, because the foreign catalog shows only `timestamp`. A matching `spike_orders` check ended "Passed with limits: differences below a microsecond not compared (created_at)". If the precision can't be read, every date-time column is treated as affected, with a warning (unit tests only cover the column choice).
+
 ## Go/no-go status (Databricks → Databricks scope)
 **Go, provisionally.** Both engines are correct on the seeded differences, runtime is acceptable, and the Lakebridge support position is manageable with the conditions above. SQL Server source: S2, S3 source side and S6 ✅ on a Fabric SQL stand-in (DataComPy only, see above); a check on a real SQL Server (SQL logins, other collations, `datetime` rounding) is still to do. S8 is done (see above).
 

@@ -12,6 +12,10 @@ sync:
     - app/seed_configs/**
   exclude:
     - app/frontend/**
+    # Local working folders, not part of the product.
+    - brag-output/**
+    - .claude/**
+    - .ai-dev-kit/**
 
 variables:
   catalog:
