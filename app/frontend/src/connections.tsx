@@ -27,6 +27,7 @@ import {
   ago,
   useLoad,
   when,
+  type IconName,
 } from "./ui";
 
 /** The result of a connection test: a word plus an icon. */
@@ -132,6 +133,7 @@ export function ConnectionsPage() {
             </tbody>
           </Table>
         ))}
+      <Systems />
       {others.length > 0 && (
         <details className="others">
           <summary>
@@ -159,6 +161,38 @@ export function ConnectionsPage() {
         </details>
       )}
     </>
+  );
+}
+
+// What the app can compare today, and what is planned (PLAN.md §7). Planned ones do nothing.
+const SYSTEMS: { name: string; what: string; icon: IconName; ready: boolean }[] = [
+  { name: "Databricks", what: "Tables and views in Unity Catalog. No connection needed", icon: "mark", ready: true },
+  { name: "SQL Server", what: "Tables, read where they are", icon: "database", ready: true },
+  { name: "Power BI and Fabric", what: "Measures of a semantic model", icon: "chart", ready: true },
+  { name: "Oracle, Snowflake", what: "Tables", icon: "database", ready: false },
+  { name: "Files", what: "CSV, Excel and Parquet", icon: "file", ready: false },
+  { name: "Qlik, Tableau", what: "Measures of a data model", icon: "chart", ready: false },
+];
+
+function Systems() {
+  return (
+    <section aria-label="Supported systems">
+      <h2>What you can compare</h2>
+      <ul className="systems">
+        {SYSTEMS.map((s) => (
+          <li key={s.name} className={`panel${s.ready ? "" : " planned"}`}>
+            <Icon name={s.icon} />
+            <div>
+              <strong>{s.name}</strong>
+              <div className="hint">{s.what}</div>
+            </div>
+            <span className={`badge ${s.ready ? "ok" : "muted"}`}>
+              <Icon name={s.ready ? "passed" : "queued"} /> {s.ready ? "Available" : "Planned"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

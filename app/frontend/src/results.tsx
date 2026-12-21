@@ -12,8 +12,9 @@ import {
   type RunDetail,
 } from "./api";
 import { RowDifferences, isFiltered } from "./investigate";
-import { ConsumptionNotice, MeasureDifferences, SideFacts, measureCheckLabel, toleranceNote } from "./measure_results";
+import { ConsumptionNotice, MeasureDifferences, SideFacts, measureCheckLabel } from "./measure_results";
 import { CancelButton, POLL_MS, RunError, useRunNow } from "./pages";
+import { checkLabel, detailsOf, findings, limitText, limitsOf, notes, observedText, reasonsOf } from "./wording";
 import {
   ACTIVE_STATUSES,
   Breakable,
@@ -26,6 +27,7 @@ import {
   PageHeader,
   Skeleton,
   StatusBadge,
+  Tabs,
   VerdictBadge,
   Warnings,
   duration,
@@ -40,6 +42,7 @@ const EXPORT_MAX = 100_000;
 export function RunPage({ runId }: { runId: string }) {
   const [load, retry, refresh] = useLoad(() => api.run(runId), [runId]);
   const [filter, setFilter] = useState<DifferenceFilter>({});
+  const [tab, setTab] = useState<"summary" | "differences" | "evidence">("summary");
   const defId = load.state === "ready" ? load.data.definition.definition_id : "";
   const again = useRunNow(defId, () => {
     window.location.hash = `#/definitions/${defId}`;
@@ -51,7 +54,7 @@ export function RunPage({ runId }: { runId: string }) {
   if (load.state === "loading")
     return (
       <>
-        <PageHeader crumbs={[{ label: "Reconciliations", to: "/" }, { label: `Run ${runId}` }]} title="Run results" />
+        <PageHeader crumbs={[{ label: "Reconciliations", to: "/reconciliations" }, { label: `Run ${runId}` }]} title="Run results" />
         <Card>
           <Skeleton lines={3} />
         </Card>
@@ -62,7 +65,7 @@ export function RunPage({ runId }: { runId: string }) {
     );
   if (load.state === "error")
     return load.status === 404 ? (
-      <Empty title="Run not found" action={<Link to="/">Back to the list</Link>}>
+      <Empty title="Run not found" action={<Link to="/reconciliations">Back to the list</Link>}>
         It doesn't exist, or you can't read the tables it compares.
       </Empty>
     ) : (
@@ -72,17 +75,22 @@ export function RunPage({ runId }: { runId: string }) {
   const { run, definition: d, checks, differences, warnings, measure } = load.data;
   const passed = run.status === "PASSED" || run.status === "PASSED_WITH_LIMITS";
   const id = String(run.run_id);
+  // A run that is still going has nothing but its state to show.
+  const view = active ? "summary" : tab;
+  const stored = differences.groups.reduce((n, g) => n + g.stored, 0);
   const views = { runId: id, differences, filter, setFilter };
 
   return (
     <>
       <PageHeader
         crumbs={[
-          { label: "Reconciliations", to: "/" },
-          { label: d.name, to: `/definitions/${d.definition_id}` },
+          d.migration_id
+            ? { label: d.migration_name, to: `/migrations/${d.migration_id}` }
+            : { label: "Reconciliations", to: "/reconciliations" },
+          { label: d.title, to: `/definitions/${d.definition_id}` },
           { label: `Run ${id}` },
         ]}
-        title={d.name}
+        title={d.title}
         description={
           <>
             Run {id} · {when(run.started_at)} ·{" "}
@@ -112,6 +120,27 @@ export function RunPage({ runId }: { runId: string }) {
       />
       <RunError error={again.error} />
       <Warnings items={warnings} />
+      {!active && (
+        <Tabs
+          label="Run results"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { key: "summary", label: "Summary" },
+            {
+              key: "differences",
+              label: (
+                <>
+                  Differences{" "}
+                  {stored > 0 && <span className="tab-n">{num(stored)}</span>}
+                </>
+              ),
+            },
+            { key: "evidence", label: "Evidence and downloads" },
+          ]}
+        />
+      )}
+      {view === "summary" && <>
       <VerdictBanner detail={load.data} active={active} />
       {measure && <ConsumptionNotice m={measure} />}
 
@@ -121,8 +150,9 @@ export function RunPage({ runId }: { runId: string }) {
           <Checks checks={checks} measure={measure} />
         </>
       )}
+      </>}
 
-      {active ? null : differences.groups.length === 0 ? (
+      {view !== "differences" ? null : differences.groups.length === 0 ? (
         <Card title="Differences">
           <p className="sub">{noDifferences(run.status, checks, measure)}</p>
         </Card>
@@ -131,43 +161,22 @@ export function RunPage({ runId }: { runId: string }) {
       ) : (
         <RowDifferences {...views} />
       )}
-      {!active && (
-        <Downloads
-          runId={id}
-          filter={filter}
-          differences={differences.groups.length > 0}
-          evidence={Boolean(run.evidence && typeof run.evidence === "object")}
-        />
+      {view === "evidence" && (
+        <>
+          <Downloads
+            runId={id}
+            filter={filter}
+            differences={differences.groups.length > 0}
+            evidence={Boolean(run.evidence && typeof run.evidence === "object")}
+          />
+          <EvidencePanel detail={load.data} />
+        </>
       )}
-      <EvidencePanel detail={load.data} />
     </>
   );
 }
 
 // ---------- the verdict ----------
-
-/** A reason as the runner stored it, without the verdict's words and with readable times. */
-const reason = (text: string) =>
-  text
-    .replace(/^couldn't compare:\s*/i, "")
-    .replace(/(\d{4}-\d\d-\d\d)T(\d\d:\d\d)(:\d\d)?(\.\d+)?(Z|\+00:00)/g, "$1 $2 UTC");
-
-/** The limits of the checks, once each; "at least N" stays with its check. */
-function limitsOf(checks: CheckRow[]): string[] {
-  const parts = checks
-    .filter((c) => c.verdict !== "NOT_COMPARED" && c.verdict_note)
-    .flatMap((c) => c.verdict_note!.split("; "))
-    .map((p) => (p.startsWith("count is at least") ? "detail is a sample" : p));
-  return [...new Set(parts)];
-}
-
-const reasonsOf = (checks: CheckRow[]) => [
-  ...new Set(
-    checks
-      .filter((c) => c.verdict === "NOT_COMPARED")
-      .map((c) => reason(c.verdict_note || noteText(c) || "no reason was recorded")),
-  ),
-];
 
 function headline(status: string, checks: CheckRow[], active: boolean): string {
   const count = (v: string) => checks.filter((c) => c.verdict === v).length;
@@ -199,12 +208,21 @@ function VerdictBanner({ detail, active }: { detail: RunDetail; active: boolean 
   const { run, checks } = detail;
   const reasons = reasonsOf(checks);
   const limits = limitsOf(checks);
+  // The reasons for "couldn't compare" have their own line below.
+  const found = findings(checks).filter((f) => !f.startsWith("Couldn't compare"));
   return (
     <section className={`verdict verdict-${active ? "active" : run.status.toLowerCase()}`} aria-label="Verdict">
       <div className="verdict-head" role="status">
         <StatusBadge status={run.status} size="lg" />
         <strong>{headline(run.status, checks, active)}</strong>
       </div>
+      {found.length > 0 && (
+        <ul className="findings">
+          {found.map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+      )}
       <dl>
         {reasons.length > 0 && <Line label={run.status === "NOT_COMPARED" ? "Reason" : "Couldn't compare"}>{reasons.join("; ")}</Line>}
         {limits.length > 0 && <Line label="Limits">{limits.join("; ")}</Line>}
@@ -213,7 +231,7 @@ function VerdictBanner({ detail, active }: { detail: RunDetail; active: boolean 
             <span className="mono small">{run.error_message}</span>
           </Line>
         )}
-        {run.compared && <Line label="What was compared">{run.compared}</Line>}
+        {run.compared && <Line label="What was compared">{run.compared.replace(/, engine \w+$/, "").replace(/(Delta versions?) None \/ /, "$1 — / ")}</Line>}
       </dl>
     </section>
   );
@@ -285,69 +303,6 @@ function Tile(props: { label: string; value: string; hint?: string; bad?: boolea
 }
 
 // ---------- checks ----------
-
-const CHECK_LABELS: Record<string, string> = {
-  row_count: "Row count",
-  schema: "Schema",
-  duplicate_keys_source: "Duplicate keys in the source",
-  duplicate_keys_target: "Duplicate keys in the target",
-  missing_in_target: "Rows missing in the target",
-  missing_in_source: "Rows missing in the source",
-  rows_mismatched: "Rows with different values",
-  row_hash: "Row hash",
-  column_compare: "Row-by-row comparison",
-  measure_compare: "Measure comparison",
-};
-
-function checkLabel(name: string) {
-  if (CHECK_LABELS[name]) return CHECK_LABELS[name];
-  if (name.startsWith("column:")) return `Column ${name.slice(7)}`;
-  if (name.startsWith("aggregate:")) return `Total: ${name.slice(10).replace(/^(\w+)\((.*?)\)/, "$1 of $2")}`;
-  return name;
-}
-
-function detailsOf(c: CheckRow): Record<string, unknown> {
-  return c.details && typeof c.details === "object" ? (c.details as Record<string, unknown>) : {};
-}
-
-function observedText(c: CheckRow) {
-  if (c.observed === null) return "—";
-  if (c.unit === "pct") return `${num(c.observed)}% difference`;
-  const unit = c.observed === 1 ? c.unit?.replace(/s$/, "") : c.unit;
-  const pct = detailsOf(c).pct;
-  const share = c.unit === "rows" && typeof pct === "number" && c.observed ? ` (${num(pct)}%)` : "";
-  return `${num(c.observed)} ${unit ?? ""}${share}`;
-}
-
-function limitText(c: CheckRow) {
-  if (c.limit_value === null) return "—";
-  // Row-based checks compare a percentage against the limit.
-  const pct = c.unit === "pct" || c.unit === "rows" ? "%" : "";
-  return c.limit_value ? `up to ${num(c.limit_value)}${pct}` : "none";
-}
-
-function noteText(c: CheckRow): string {
-  const d = detailsOf(c);
-  if (typeof d.skipped === "string") return d.skipped;
-  if (c.check_name === "schema") {
-    const list = (label: string, names?: string[]) => (names?.length ? [`${label}: ${names.join(", ")}`] : []);
-    const types = d.type_mismatches as { column: string }[] | undefined;
-    return [
-      ...list("only in the source", d.only_in_source as string[] | undefined),
-      ...list("only in the target", d.only_in_target as string[] | undefined),
-      ...list("type differs", types?.map((x) => x.column)),
-    ].join("; ");
-  }
-  if (c.check_name === "row_count")
-    return `source ${num(d.source_rows as number)}, target ${num(d.target_rows as number)}`;
-  return "";
-}
-
-/** The reason or limits; the details of the check when there is more to say. */
-function notes(c: CheckRow, measure: MeasureInfo | null): string {
-  if (c.verdict === "NOT_COMPARED") return reason(c.verdict_note || noteText(c));
-  return [c.verdict_note, noteText(c), measure && toleranceNote(c.check_name, measure)].filter(Boolean).join("; ");
-}
 
 function Checks({ checks, measure }: { checks: CheckRow[]; measure: MeasureInfo | null }) {
   return (
@@ -422,7 +377,7 @@ function Downloads(props: { runId: string; filter: DifferenceFilter; differences
   );
 }
 
-/** How each side was read, the engine and the settings; closed until someone needs it. */
+/** How each side was read, the engine and the settings. */
 function EvidencePanel({ detail: { run, measure } }: { detail: RunDetail }) {
   const ev = run.evidence && typeof run.evidence === "object" ? run.evidence : null;
   const side = (title: string, table: string, version: number | null, rows: number | null) => (
@@ -438,11 +393,7 @@ function EvidencePanel({ detail: { run, measure } }: { detail: RunDetail }) {
     </div>
   );
   return (
-    <details className="panel evidence">
-      <summary>
-        <h2>Evidence</h2>
-        <span className="hint">How each side was read and compared, and the settings of this run</span>
-      </summary>
+    <Card title="Evidence" className="evidence">
       {ev && (
         <p>
           The job ran as <span className="mono">{ev.run_as ?? "—"}</span>. Both sides were read in place; nothing was
@@ -477,6 +428,6 @@ function EvidencePanel({ detail: { run, measure } }: { detail: RunDetail }) {
         <summary>Settings used by this run (JSON)</summary>
         <pre>{JSON.stringify(run.config, null, 2)}</pre>
       </details>
-    </details>
+    </Card>
   );
 }

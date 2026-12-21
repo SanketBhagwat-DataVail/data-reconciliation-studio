@@ -212,12 +212,12 @@ function RowWizard({ definitionId }: { definitionId?: string }) {
         crumbs={
           editing
             ? [
-                { label: "Reconciliations", to: "/" },
+                { label: "Reconciliations", to: "/reconciliations" },
                 { label: form.name || "…", to: `/definitions/${definitionId}` },
                 { label: "Edit" },
               ]
             : [
-                { label: "Reconciliations", to: "/" },
+                { label: "Reconciliations", to: "/reconciliations" },
                 { label: "New", to: "/new" },
                 { label: "Rows of two tables" },
               ]
@@ -324,7 +324,7 @@ export function WizardPage({ definitionId, kind }: { definitionId?: string; kind
   return (
     <>
       <PageHeader
-        crumbs={[{ label: "Reconciliations", to: "/" }, { label: "New" }]}
+        crumbs={[{ label: "Reconciliations", to: "/reconciliations" }, { label: "New" }]}
         title="New reconciliation"
         description="What do you want to compare?"
       />
@@ -456,6 +456,8 @@ export function TablePicker(props: {
   help: string;
   value: TableSel;
   onChange: (t: TableSel) => void;
+  /** Pick a schema, not a table. */
+  schemaOnly?: boolean;
   /** Also offer the connections the user can use (source side). */
   connections?: boolean;
   missing?: boolean;
@@ -470,8 +472,8 @@ export function TablePicker(props: {
   const conns = sources.state === "ready" ? sources.data.items : [];
   const [schemas] = useLoad(() => (v.catalog ? api.schemas(v.catalog) : empty), [v.catalog]);
   const [tables] = useLoad(
-    () => (v.catalog && v.schema ? api.tables(v.catalog, v.schema) : empty),
-    [v.catalog, v.schema],
+    () => (v.catalog && v.schema && !props.schemaOnly ? api.tables(v.catalog, v.schema) : empty),
+    [v.catalog, v.schema, props.schemaOnly],
   );
   const items = (d: { items: string[] }) => asOptions(d.items);
 
@@ -519,15 +521,17 @@ export function TablePicker(props: {
         missing={missing}
         onChange={(schema) => onChange({ ...v, schema, table: "" })}
       />
-      <PickField
-        label="Table"
-        load={tables}
-        options={items}
-        value={v.table}
-        disabled={!v.schema}
-        missing={missing}
-        onChange={(table) => onChange({ ...v, table })}
-      />
+      {!props.schemaOnly && (
+        <PickField
+          label="Table"
+          load={tables}
+          options={items}
+          value={v.table}
+          disabled={!v.schema}
+          missing={missing}
+          onChange={(table) => onChange({ ...v, table })}
+        />
+      )}
     </fieldset>
   );
 }

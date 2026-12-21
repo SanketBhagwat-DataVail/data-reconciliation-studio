@@ -72,6 +72,16 @@ export function useLoad<T>(
 }
 
 /** Call `fn` every `ms` while `on` is true. Pass a poll that skips when busy. */
+/** Ask before the tab closes or reloads while the page is still sending work. */
+export function useLeaveWarning(on: boolean) {
+  useEffect(() => {
+    if (!on) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [on]);
+}
+
 export function useInterval(fn: () => void, ms: number, on: boolean) {
   useEffect(() => {
     if (!on) return;
@@ -320,6 +330,44 @@ const ICONS = {
       <path d="M8 20h8m-4-4v4" />
     </>
   ),
+  arrow: <path d="M4 12h15m-5-5 5 5-5 5" />,
+  play: <path d="M7.5 5v14l11-7z" />,
+  present: (
+    <>
+      <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+    </>
+  ),
+  print: (
+    <>
+      <path d="M7 9V3.5h10V9M7 17H4V9h16v8h-3" />
+      <path d="M7 14h10v6.5H7z" />
+    </>
+  ),
+  overview: (
+    <>
+      <path d="M4 4h7v8H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 14h7v6H4z" />
+    </>
+  ),
+  migration: (
+    <>
+      <rect x="3" y="5" width="7" height="14" rx="1.5" />
+      <path d="M13 12h8m-3.5-3.5L21 12l-3.5 3.5" />
+    </>
+  ),
+  activity: <path d="M3 12h4l3-7 4 14 3-7h4" />,
+  database: (
+    <>
+      <ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" />
+      <path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" />
+    </>
+  ),
+  chart: <path d="M4 20h16M7 16v-5m5 5V5m5 11V9" />,
+  file: (
+    <>
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />
@@ -360,6 +408,23 @@ export function Icon({ name, className }: { name: IconName; className?: string }
   );
 }
 
+const SYSTEMS: Record<string, { icon: IconName; label: string }> = {
+  databricks: { icon: "mark", label: "Databricks" },
+  sqlserver: { icon: "database", label: "SQL Server" },
+  powerbi: { icon: "chart", label: "Power BI" },
+};
+
+/** The kind of system a side lives in; its name shows on hover and to screen readers. */
+export function SystemIcon({ system }: { system: string | null }) {
+  const s = SYSTEMS[system ?? "databricks"] ?? { icon: "database" as IconName, label: system ?? "" };
+  return (
+    <span className="system" title={s.label}>
+      <Icon name={s.icon} />
+      <span className="sr-only">{s.label}: </span>
+    </span>
+  );
+}
+
 // ---------- layout and building blocks ----------
 
 export type Crumb = { label: ReactNode; to?: string };
@@ -376,6 +441,9 @@ export function PageHeader({
   description?: ReactNode;
   actions?: ReactNode;
 }) {
+  useEffect(() => {
+    if (typeof title === "string") document.title = `${title} · Data Reconciliation Studio`;
+  }, [title]);
   return (
     <header className="page-head">
       {crumbs && crumbs.length > 0 && (

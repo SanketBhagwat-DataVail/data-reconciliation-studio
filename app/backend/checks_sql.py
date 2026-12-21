@@ -167,6 +167,43 @@ def profile_keys(
     return {"rows": n, "columns": out}
 
 
+PAIR_COLUMNS = 5
+PAIRS_COUNTED = 4
+
+
+def unique_pair(wh: Warehouse, full_name: str, columns: list[str]) -> list[str] | None:
+    """Two of the likeliest key columns that identify each row together, or None.
+
+    All pairs are estimated in one scan; only the likely ones are then counted exactly.
+    """
+    names = columns[:PAIR_COLUMNS]
+    pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1 :]]
+    if not pairs:
+        return None
+    counts = ", ".join(
+        f"approx_count_distinct(struct({col(a)}, {col(b)}), 0.02) AS p{i}"
+        for i, (a, b) in enumerate(pairs)
+    )
+    r = wh.query(f"SELECT count(*) AS n, {counts} FROM {quote_table(full_name)}")[0]
+    if not r["n"]:
+        return None
+    # The estimate can't tell "unique" from "nearly unique", so the likely pairs are counted.
+    # Earlier columns are likelier keys: of several unique pairs, the first one is taken.
+    likely = [p for i, p in enumerate(pairs) if r[f"p{i}"] >= 0.93 * r["n"]][:PAIRS_COUNTED]
+    if not likely:
+        return None
+    with ThreadPoolExecutor(max_workers=len(likely)) as pool:
+        stats = list(pool.map(lambda p: key_stats(wh, full_name, list(p), None), likely))
+    return next(
+        (
+            list(p)
+            for p, st in zip(likely, stats, strict=True)
+            if not st["duplicates"] and not st["null_keys"]
+        ),
+        None,
+    )
+
+
 def key_stats(wh: Warehouse, full_name: str, keys: list[str], where: str | None) -> dict:
     """Exact duplicate and NULL counts for the chosen key, with the config's filter."""
     k = ", ".join(col(x) for x in keys)

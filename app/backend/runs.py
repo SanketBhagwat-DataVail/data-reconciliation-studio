@@ -11,7 +11,9 @@ from dataclasses import dataclass
 
 from .access import CONNECTION_PREFIX
 
-MAX_RUNS = 500
+MAX_RUNS = 5000
+# Newest runs kept per settings version, so a busy schedule can't crowd out other checks.
+RUNS_PER_VERSION = 100
 
 
 @dataclass(frozen=True)
@@ -106,7 +108,7 @@ def runs_query(
     sql = f"""
         SELECT s.run_id, s.config_name, s.config_version_id, s.config_hash, s.engine,
                s.status, s.error_message, s.source_rows, s.target_rows,
-               s.detail_complete, s.started_at, s.ended_at,
+               s.source_version, s.target_version, s.detail_complete, s.started_at, s.ended_at,
                c.checks_total, c.checks_failed
         FROM {table("recon_run_summary")} s
         LEFT JOIN (
@@ -116,6 +118,8 @@ def runs_query(
         ) c ON c.run_id = s.run_id
         WHERE s.config_version_id IN ({_in_list("v", ids, params)})
            OR s.config_hash IN ({_in_list("h", hashes, params)})
+        QUALIFY row_number() OVER (PARTITION BY s.config_hash ORDER BY s.started_at DESC)
+            <= {RUNS_PER_VERSION}
         ORDER BY s.started_at DESC
         LIMIT {MAX_RUNS}
     """

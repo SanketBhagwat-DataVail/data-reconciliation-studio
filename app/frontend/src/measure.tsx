@@ -463,12 +463,12 @@ export function MeasureWizard({ definitionId, config: saved }: { definitionId?: 
         crumbs={
           editing
             ? [
-                { label: "Reconciliations", to: "/" },
+                { label: "Reconciliations", to: "/reconciliations" },
                 { label: form.name || "…", to: `/definitions/${definitionId}` },
                 { label: "Edit" },
               ]
             : [
-                { label: "Reconciliations", to: "/" },
+                { label: "Reconciliations", to: "/reconciliations" },
                 { label: "New", to: "/new" },
                 { label: "Measure check" },
               ]

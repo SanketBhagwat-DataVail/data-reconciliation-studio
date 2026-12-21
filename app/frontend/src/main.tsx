@@ -1,8 +1,12 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ActivityPage } from "./activity";
+import { AddTablesPage } from "./add_tables";
 import { api } from "./api";
 import { ConnectionFormPage, ConnectionsPage } from "./connections";
 import { DefinitionsPage } from "./list";
+import { MigrationFormPage, MigrationPage, MigrationsPage } from "./migrations";
+import { OverviewPage } from "./overview";
 import { DefinitionPage } from "./pages";
 import { RunPage } from "./results";
 import "./styles.css";
@@ -14,8 +18,12 @@ function useHashPath(): string {
   const [path, setPath] = useState(read);
   useEffect(() => {
     const on = () => {
-      setPath(read());
-      window.scrollTo(0, 0);
+      const next = read();
+      // Changing a tab (only the query) keeps the place on the page.
+      setPath((now) => {
+        if (now.split("?")[0] !== next.split("?")[0]) window.scrollTo(0, 0);
+        return next;
+      });
     };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
@@ -27,6 +35,17 @@ function Route({ path: full }: { path: string }) {
   const [path, query = ""] = full.split("?");
   const params = new URLSearchParams(query);
   if (path === "/new") return <WizardPage key={params.get("kind") ?? ""} kind={params.get("kind")} />;
+  if (path === "/reconciliations") return <DefinitionsPage />;
+  if (path === "/runs") return <ActivityPage />;
+  if (path === "/migrations") return <MigrationsPage />;
+  if (path === "/migrations/new") return <MigrationFormPage />;
+  const g = path.match(/^\/migrations\/([^/]+)(?:\/(edit|add))?$/);
+  if (g) {
+    const id = decodeURIComponent(g[1]);
+    if (g[2] === "edit") return <MigrationFormPage key={id} id={id} />;
+    if (g[2] === "add") return <AddTablesPage key={id} id={id} />;
+    return <MigrationPage key={id} id={id} tab={params.get("tab")} />;
+  }
   if (path === "/connections") return <ConnectionsPage />;
   if (path === "/connections/new") return <ConnectionFormPage />;
   const c = path.match(/^\/connections\/([^/]+)$/);
@@ -43,7 +62,7 @@ function Route({ path: full }: { path: string }) {
     );
   m = path.match(/^\/runs\/([^/]+)$/);
   if (m) return <RunPage key={m[1]} runId={decodeURIComponent(m[1])} />;
-  return <DefinitionsPage />;
+  return <OverviewPage />;
 }
 
 type Theme = "system" | "light" | "dark";
@@ -116,47 +135,54 @@ function App() {
     api.me().then((r) => setUser(r.user), () => setUser(null));
     api.connectionsAccess().then((r) => setConnAdmin(r.admin), () => setConnAdmin(false));
   }, []);
-  const inConnections = path.startsWith("/connections");
+  const at = (...roots: string[]) => roots.some((r) => path === r || path.startsWith(`${r}/`) || path.startsWith(`${r}?`));
   return (
     <div className="shell">
-      <a className="skip" href="#main" onClick={(e) => {
-        e.preventDefault();
-        document.getElementById("main")?.focus();
-      }}>
+      <a
+        className="skip"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+      >
         Skip to content
       </a>
-      <header className="topbar">
-        <a className="brand" href="#/">
+      <aside className="sidebar">
+        <a className="brand" href="#/" title="Data Reconciliation Studio">
           <span className="brand-mark">
             <Icon name="mark" />
           </span>
-          Data Reconciliation Studio
+          <span className="nav-label">
+            Data Reconciliation <strong>Studio</strong>
+          </span>
         </a>
-        <div className="topbar-end">
+        <nav aria-label="Main">
+          <NavItem to="/" icon="overview" label="Overview" active={path === "/"} />
+          <NavItem to="/migrations" icon="migration" label="Migrations" active={at("/migrations")} />
+          <NavItem to="/reconciliations" icon="list" label="Reconciliations" active={at("/reconciliations", "/definitions", "/new")} />
+          <NavItem to="/runs" icon="activity" label="Runs" active={at("/runs")} />
+          {connAdmin && <NavItem to="/connections" icon="plug" label="Connections" active={at("/connections")} />}
+        </nav>
+        <div className="sidebar-end">
           <ThemeSwitch />
           {user && (
             <span className="user" title={user}>
               <span className="avatar" aria-hidden>
                 {initials(user)}
               </span>
-              <span className="user-name">{user}</span>
+              <span className="user-name nav-label">{user}</span>
             </span>
           )}
         </div>
-      </header>
-      <div className="shell-body">
-        <nav className="sidenav" aria-label="Main">
-          <NavItem to="/" icon="list" label="Reconciliations" active={!inConnections} />
-          {connAdmin && <NavItem to="/connections" icon="plug" label="Connections" active={inConnections} />}
-        </nav>
-        <main id="main" tabIndex={-1}>
-          <div className="content">
-            <ErrorBoundary key={path}>
-              <Route path={path} />
-            </ErrorBoundary>
-          </div>
-        </main>
-      </div>
+      </aside>
+      <main id="main" tabIndex={-1}>
+        <div className="content">
+          <ErrorBoundary key={path.split("?")[0]}>
+            <Route path={path} />
+          </ErrorBoundary>
+        </div>
+      </main>
     </div>
   );
 }

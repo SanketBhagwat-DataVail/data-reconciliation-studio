@@ -82,7 +82,7 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
   if (load.state === "loading")
     return (
       <>
-        <PageHeader crumbs={[{ label: "Reconciliations", to: "/" }, { label: "…" }]} title="Reconciliation" />
+        <PageHeader crumbs={[{ label: "Reconciliations", to: "/reconciliations" }, { label: "…" }]} title="Reconciliation" />
         <Card>
           <Skeleton lines={3} />
         </Card>
@@ -93,7 +93,7 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
     );
   if (load.state === "error")
     return load.status === 404 ? (
-      <Empty title="Reconciliation not found" action={<Link to="/">Back to the list</Link>}>
+      <Empty title="Reconciliation not found" action={<Link to="/reconciliations">Back to the list</Link>}>
         It doesn't exist, or you can't read the tables it compares.
       </Empty>
     ) : (
@@ -108,11 +108,17 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
   return (
     <>
       <PageHeader
-        crumbs={[{ label: "Reconciliations", to: "/" }, { label: d.name }]}
-        title={d.name}
+        crumbs={[
+          d.migration_id
+            ? { label: d.migration_name, to: `/migrations/${d.migration_id}` }
+            : { label: "Reconciliations", to: "/reconciliations" },
+          { label: d.title },
+        ]}
+        title={d.title}
         description={d.description || undefined}
         actions={
           <>
+            <HideButton id={d.definition_id} title={d.title} />
             <ButtonLink href={`#/definitions/${d.definition_id}/edit`}>Edit configuration</ButtonLink>
             {can_run && runButton}
           </>
@@ -143,6 +149,12 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
           <dt>Target</dt>
           <dd className="mono">
             <Breakable text={d.target_table} />
+          </dd>
+        </div>
+        <div>
+          <dt>Identifier</dt>
+          <dd className="mono">
+            <Breakable text={d.name} />
           </dd>
         </div>
         <div>
@@ -211,7 +223,7 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
                 </td>
                 <td>
                   <StatusBadge status={r.status} />
-                  {!!r.checks_failed && (
+                  {r.status === "FAILED" && !!r.checks_failed && (
                     <div className="hint">
                       {r.checks_failed} of {r.checks_total} checks failed
                     </div>
@@ -238,6 +250,34 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
         </Table>
       )}
       <Versions versions={versions} current={d.version} />
+    </>
+  );
+}
+
+/** Hides the reconciliation from the lists; its runs are kept and it can be shown again. */
+function HideButton({ id, title }: { id: string; title: string }) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <Button
+        variant="quiet"
+        onClick={async () => {
+          if (!window.confirm(`Hide "${title}" from the app? Its runs are kept, and you can show it again.`)) return;
+          try {
+            await api.archiveDefinition(id);
+            window.location.hash = "#/reconciliations";
+          } catch (e) {
+            setError(e instanceof Error ? e.message : String(e));
+          }
+        }}
+      >
+        Hide
+      </Button>
+      {error && (
+        <span className="error-text small" role="alert">
+          {error}
+        </span>
+      )}
     </>
   );
 }
