@@ -157,7 +157,8 @@ SELECT at, actor, action, entity_id, details FROM recon.audit_event ORDER BY at 
 
 ## 8. Upgrading the engines
 
-Versions are pinned in `resources/runner_job.yml` (`databricks-labs-lakebridge==0.17.0`, `datacompy>=1.3,<2`). Before raising a pin:
+Versions are pinned in `resources/runner_job.yml` (`databricks-labs-lakebridge==0.17.0`, `datacompy==1.3.0`). Before raising a pin:
 1. Run the unit tests, then the integration configs in `tests/integration/README.md` against the seeded data.
-2. For Lakebridge, check the metadata table layout that the adapter reads (`src/recon_engine/runners/lakebridge_runner.py`).
-3. Deploy to dev and compare one run per engine with the previous version's results.
+2. For DataComPy, recheck the type rules that `src/recon_engine/align.py` works around (large `BIGINT` values, text against numbers and dates, structs, maps): they were read from version 1.3.0.
+3. For Lakebridge, check the metadata table layout that the adapter reads (`src/recon_engine/runners/lakebridge_runner.py`).
+4. Deploy to dev and compare one run per engine with the previous version's results.

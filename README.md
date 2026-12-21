@@ -124,7 +124,7 @@ databricks bundle run recon_runner \
 
 Before you deploy elsewhere, change `workspace.host` in [databricks.yml](databricks.yml) to point at your workspace. The bundle variables `catalog`, `schema`, `results_schema` and `seed_rows` default to `sandbox` / `recon_test` / `recon_results` / 10M. To check the results of a run, compare them against the expected values in [tests/integration/README.md](tests/integration/README.md).
 
-Engine versions are pinned in the runner job environment: `datacompy>=1.3,<2` and `databricks-labs-lakebridge==0.17.0`, on serverless environment v4. Lakebridge is pinned on purpose, because its config and output formats change between releases.
+Engine versions are pinned in the runner job environment: `datacompy==1.3.0` and `databricks-labs-lakebridge==0.17.0`, on serverless environment v4. The pins are on purpose: Lakebridge changes its config and output formats between releases, and the type rules in `align.py` were written for DataComPy 1.3.0.
 
 ## Known limits and security notes
 
