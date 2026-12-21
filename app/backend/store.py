@@ -84,6 +84,34 @@ CREATE TABLE IF NOT EXISTS recon.connection_meta (
     updated_at        timestamptz NOT NULL DEFAULT now()
 );
 
+-- A migration: a named set of tables in scope. An item is one of them; it has a
+-- reconciliation once somebody set one up. A reconciliation is in one migration at most.
+CREATE TABLE IF NOT EXISTS recon.migration (
+    migration_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name         text NOT NULL,
+    description  text NOT NULL DEFAULT '',
+    source_label text NOT NULL,
+    target_label text NOT NULL,
+    created_by   text NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    archived_at  timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS migration_name
+    ON recon.migration (lower(name)) WHERE archived_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS recon.migration_item (
+    item_id       uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    migration_id  uuid NOT NULL REFERENCES recon.migration (migration_id),
+    title         text NOT NULL,
+    area          text NOT NULL DEFAULT '',
+    source_table  text NOT NULL,
+    target_table  text NOT NULL,
+    definition_id uuid UNIQUE REFERENCES recon.definition (definition_id),
+    added_by      text NOT NULL,
+    added_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS migration_item_migration ON recon.migration_item (migration_id);
+
 -- Config versions and audit events are append-only.
 CREATE OR REPLACE FUNCTION recon.forbid_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -240,7 +268,8 @@ class Store:
             log.info("seeded config versions: %s", saved)
         return saved
 
-    def list_definitions(self) -> list[dict]:
+    def list_definitions(self, archived: bool = False) -> list[dict]:
+        """Definitions in use, or the hidden (archived) ones."""
         with self.pool.connection() as conn:
             return conn.execute(
                 """
@@ -253,10 +282,124 @@ class Store:
                     WHERE cv.definition_id = d.definition_id
                     ORDER BY cv.version DESC LIMIT 1
                 ) v ON true
-                WHERE d.archived_at IS NULL
+                WHERE (d.archived_at IS NOT NULL) = %s
                 ORDER BY d.name
-                """
+                """,
+                (archived,),
             ).fetchall()
+
+    def archive_definition(self, definition_id: str, archived: bool, actor: str) -> None:
+        """Hide a definition from the app, or show it again. Nothing is deleted."""
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute(
+                "UPDATE recon.definition SET archived_at = CASE WHEN %s THEN now() END"
+                " WHERE definition_id = %s",
+                (archived, definition_id),
+            )
+            action = "definition.archive" if archived else "definition.restore"
+            self.audit(conn, actor, action, "definition", definition_id)
+
+    def submitters(self, run_ids: list[str]) -> dict[str, str]:
+        """Who started each run from the app (the Jobs API only lists recent runs)."""
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT entity_id, actor FROM recon.audit_event"
+                " WHERE action = 'run.submit' AND entity_id = ANY(%s)",
+                (run_ids,),
+            ).fetchall()
+        return {r["entity_id"]: r["actor"] for r in rows}
+
+    # ---------- migrations ----------
+
+    def migrations(self) -> list[dict]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT migration_id::text, name, description, source_label, target_label,"
+                " created_by, created_at FROM recon.migration WHERE archived_at IS NULL"
+                " ORDER BY created_at DESC"
+            ).fetchall()
+        return [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
+
+    def migration_items(self) -> list[dict]:
+        """Items of the migrations in use. A hidden reconciliation doesn't count, so its
+        table shows as not checked."""
+        with self.pool.connection() as conn:
+            return conn.execute(
+                "SELECT i.item_id::text, i.migration_id::text, i.title, i.area, i.source_table,"
+                " i.target_table, d.definition_id::text, m.name AS migration_name"
+                " FROM recon.migration_item i"
+                " JOIN recon.migration m ON m.migration_id = i.migration_id"
+                "  AND m.archived_at IS NULL"
+                " LEFT JOIN recon.definition d ON d.definition_id = i.definition_id"
+                "  AND d.archived_at IS NULL"
+                " ORDER BY i.area, i.title"
+            ).fetchall()
+
+    def save_migration(self, migration_id: str | None, m: dict, actor: str) -> str:
+        with self.pool.connection() as conn, conn.transaction():
+            if migration_id is None:
+                action = "migration.create"
+                migration_id = conn.execute(
+                    "INSERT INTO recon.migration (name, description, source_label,"
+                    " target_label, created_by) VALUES (%(name)s, %(description)s,"
+                    " %(source_label)s, %(target_label)s, %(actor)s)"
+                    " RETURNING migration_id::text",
+                    {**m, "actor": actor},
+                ).fetchone()["migration_id"]
+            else:
+                action = "migration.update"
+                conn.execute(
+                    "UPDATE recon.migration SET name = %(name)s, description = %(description)s,"
+                    " source_label = %(source_label)s, target_label = %(target_label)s"
+                    " WHERE migration_id = %(id)s",
+                    {**m, "id": migration_id},
+                )
+            self.audit(conn, actor, action, "migration", migration_id, m)
+        return migration_id
+
+    def archive_migration(self, migration_id: str, actor: str) -> None:
+        """Hide a migration and let its reconciliations join another one."""
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute(
+                "UPDATE recon.migration SET archived_at = now() WHERE migration_id = %s",
+                (migration_id,),
+            )
+            conn.execute(
+                "UPDATE recon.migration_item SET definition_id = NULL WHERE migration_id = %s",
+                (migration_id,),
+            )
+            self.audit(conn, actor, "migration.archive", "migration", migration_id)
+
+    def add_items(self, migration_id: str, items: list[dict], actor: str) -> None:
+        with self.pool.connection() as conn, conn.transaction():
+            for i in items:
+                conn.execute(
+                    "INSERT INTO recon.migration_item (migration_id, title, area, source_table,"
+                    " target_table, definition_id, added_by) VALUES (%(migration_id)s,"
+                    " %(title)s, %(area)s, %(source_table)s, %(target_table)s,"
+                    " %(definition_id)s, %(actor)s)",
+                    {**i, "migration_id": migration_id, "actor": actor},
+                )
+            details = {"items": items}
+            self.audit(conn, actor, "migration.add_items", "migration", migration_id, details)
+
+    def update_item(self, item: dict, actor: str) -> None:
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute(
+                "UPDATE recon.migration_item SET title = %(title)s, area = %(area)s,"
+                " definition_id = %(definition_id)s WHERE item_id = %(item_id)s",
+                item,
+            )
+            self.audit(
+                conn, actor, "migration.update_item", "migration", item["migration_id"], item
+            )
+
+    def remove_item(self, item: dict, actor: str) -> None:
+        with self.pool.connection() as conn, conn.transaction():
+            conn.execute("DELETE FROM recon.migration_item WHERE item_id = %s", (item["item_id"],))
+            self.audit(
+                conn, actor, "migration.remove_item", "migration", item["migration_id"], item
+            )
 
     def definition_id_by_name(self, name: str) -> str | None:
         with self.pool.connection() as conn:

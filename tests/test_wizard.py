@@ -1,5 +1,8 @@
 """Configuration wizard logic (no warehouse): matching, types, keys, config checks."""
 
+import sys
+from unittest.mock import MagicMock
+
 import pytest
 
 from backend.wizard import (
@@ -154,3 +157,34 @@ def test_expressions_cannot_reach_outside_the_row(expr):
 )
 def test_row_expressions_allowed(expr):
     assert check_expression(expr) == expr
+
+
+SQL_SDK = "databricks.sdk.service.sql"
+
+
+class PairWarehouse:
+    """Answers the estimate with `near` for every pair and the exact count from `unique`."""
+
+    def __init__(self, near: int, unique: set[tuple[str, str]]):
+        self.near, self.unique = near, unique
+
+    def query(self, sql: str) -> list[dict]:
+        if "approx_count_distinct" in sql:
+            return [{"n": 100, **{f"p{i}": self.near for i in range(10)}}]
+        ok = any(f"`{a}`, `{b}`" in sql for a, b in self.unique)
+        return [{"n": 100, "d": 100 if ok else 99, "z": 0}]
+
+
+def test_unique_pair_looks_past_a_nearly_unique_pair(monkeypatch):
+    # The SDK is only in the app's own environment; nothing here calls it.
+    for name in ("databricks", "databricks.sdk", "databricks.sdk.service", SQL_SDK):
+        monkeypatch.setitem(sys.modules, name, MagicMock())
+    from backend.checks_sql import unique_pair
+
+    names = ["order_id", "product_id", "line_no"]
+    # (order_id, product_id) is nearly unique and comes first, but it isn't the key.
+    wh = PairWarehouse(99, {("order_id", "line_no")})
+    assert unique_pair(wh, "c.s.t", names) == ["order_id", "line_no"]
+    assert unique_pair(PairWarehouse(99, set()), "c.s.t", names) is None
+    assert unique_pair(PairWarehouse(10, {("order_id", "line_no")}), "c.s.t", names) is None
+    assert unique_pair(wh, "c.s.t", ["order_id"]) is None

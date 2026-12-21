@@ -214,6 +214,26 @@ Each slice runs end to end (config → run → result visible) before the next o
 
 - **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`connections.tsx`, `schedule.tsx`, `pages.tsx`, `ui.tsx`); the old styles are removed. Connections the app doesn't manage are folded away below its own, removing access asks first, and the engine shows only in a run's evidence. Fixed on the way: the run history counted checks that couldn't be compared as passed; it now says how many failed. No API change.
 
+## 3c. Phase 1d — Migration view (approved 2026-12-21)
+
+| Step | What | Status |
+|---|---|---|
+| 1 | Demo data: `scripts/demo_data.py` copies 8 `samples.tpch` tables to `sandbox.recon_demo` and plants errors | ✅ |
+| 2 | Migrations in Lakebase (`recon.migration`, `recon.migration_item`), rules in `app/backend/migrations.py`, API in `main.py` | ✅ |
+| 3 | Overview and menu (`overview.tsx`, `progress.tsx`, `main.tsx`) | ✅ |
+| 4 | Migration pages, Run all, Add a whole schema (`migrations.tsx`, `add_tables.tsx`) | ✅ |
+| 5 | Run tabs, Runs, Report (`results.tsx`, `activity.tsx`, `report.tsx`, `wording.ts`) | ✅ |
+| 6 | Rehearsal on dev | See the notes below |
+
+- **Access:** a migration item is visible only to people who can read both of its tables, like the check itself. A migration with hidden tables can't be removed by someone who can't see them.
+- **One place per check:** a reconciliation belongs to at most one migration.
+- **Changed settings:** results from an older version of a check no longer count; the table goes back to "Not checked yet".
+- **Hiding a check** is reversible (Reconciliations, "Show hidden") and refused while its schedule is on. The 17 checks from earlier phases are hidden on dev, not deleted.
+- **Trend:** one point per hour in the first days, then per day. It needs runs in two different hours before it draws.
+- **Finding a key for a large table takes time:** 8 tables, the largest 30M rows, took 103 s on the dev warehouse. Rows fill in as they are ready.
+- No new npm packages.
+- **Not done:** the user's walk-through; a second user with less access, in the browser.
+
 ## 4. Phase 2 and 3
 
 Planned after the MVP, using the PLAN.md §7 lists: exception workflow, client report, Genie + AI narrative, Teams, trends (Phase 2); sign-off, rule library, ServiceNow/Jira, templates (Phase 3).
@@ -555,13 +575,20 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - Rotation runbook and the runner identity's access: docs/RUNBOOK.md §6a. In prod the runner runs as the deployment service principal, which needs "can compare" on each connection.
   - Verified: the four S6 runs on `recon-runner` (table above, in FINDINGS); then through the app, as the signed-in user: validate → DataComPy ("sqlserver source: compared with datacompy"), save (`c5_sqlserver_orders`), Run now → the run page shows `customer` differing on orders 1 (case) and 2 (trailing space), order 5 missing in the source, `datetime2` values equal; row count 4 vs 5. 220 unit tests. Not checked here: the screens in a browser; a large table (the federated read is one JDBC connection); a real SQL Server (SQL logins, other collations).
 
-- **Open decisions settled (user, 2026-12-21)**, built on branch `engine-default-and-limits` (`9e0a23a`) and deployed to dev:
+- **Open decisions settled (user, 2026-12-21)**, built on branch `engine-default-and-limits` (`9e0a23a`), deployed to dev and merged to `main` (pull request #7):
   - **DataComPy is the default for every check with join keys** (`routing.py`, PLAN §8 #17). Lakebridge stays for checks that name it, for keyless checks once built, and for very large external tables after a per-system test. Three existing dev checks change engine; `orders_within_limits` goes from "Passed with limits" to "Passed" without a data change (spike/FINDINGS.md).
   - **Type alignment before DataComPy** (`align.py`): large `BIGINT` values compare exactly (DataComPy alone reported a false match), and the same value held as text, struct or map no longer fails.
   - **SQL Server date-times with 7 digits** end at best as "Passed with limits: differences below a microsecond not compared" (`precision.py`): the column, the rows check, totals and join keys that use them.
   - **Production:** wait for a workspace. Readiness checklist in docs/RUNBOOK.md §2. The bundle still includes the spike and seed jobs in `prod`; leave them out before the first deployment.
   - **Azure:** owner agreed, per the user, 2026-12-21; budget alert still missing; create nothing yet.
   - 296 unit tests; trial runs on dev for the three checks, a table of mixed types and a SQL Server check.
+
+- **Phase 1d, migration view (2026-12-21)**, built by the UI/UX session on top of `4ec627f`; deployed to dev, on branch `phase-1d-migration-view`:
+  - Done: the screens, API and demo data in §3c; 304 unit tests, ruff and tsc pass; main screens checked live in light and dark mode, at 1024 px and in full screen, plus the PDF report.
+  - Demo loop on dev: orders fixed, rerun Passed in 74 s, progress 75% to 87%. Latest results: 6 Passed, 1 Passed with limits (Order lines), 1 Failed (Products, planted error left open).
+  - Also changed: column names ending in "key" count as key candidates, and a two-column key can be suggested. The two-column suggestion for Order lines is unit-tested only.
+  - Open: the user's walk-through; a second user with less access, before any client data is shown; a daily schedule for the demo checks (user to decide); removing the hidden throwaway migration "Schema import test" and its 2 checks from dev.
+  - Pull request #7 (`engine-default-and-limits`) was merged on 2026-12-21, before this work, so Phase 1d has its own branch from `main` and needs its own pull request.
 
 ## 7. First execution session (proposed)
 

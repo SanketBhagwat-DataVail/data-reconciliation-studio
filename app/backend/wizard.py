@@ -112,7 +112,7 @@ def unmatched_source(source: dict[str, str], rows: list[dict]) -> list[str]:
     return [s for s in source if s.lower() not in used]
 
 
-_KEY_NAME = re.compile(r"(^id$|_id$|^key$|_key$|_no$|_num$|_number$|_code$|^code$|^pk_|_pk$)")
+_KEY_NAME = re.compile(r"(^id$|_id$|key$|_no$|_num$|_number$|_code$|^code$|^pk_|_pk$)")
 
 
 def key_candidates(rows: list[dict], limit: int = 8) -> list[str]:

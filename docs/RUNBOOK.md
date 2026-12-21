@@ -162,3 +162,24 @@ Versions are pinned in `resources/runner_job.yml` (`databricks-labs-lakebridge==
 2. For DataComPy, recheck the type rules that `src/recon_engine/align.py` works around (large `BIGINT` values, text against numbers and dates, structs, maps): they were read from version 1.3.0.
 3. For Lakebridge, check the metadata table layout that the adapter reads (`src/recon_engine/runners/lakebridge_runner.py`).
 4. Deploy to dev and compare one run per engine with the previous version's results.
+
+## 9. Demo script
+
+The demo data is a copy of Databricks' TPC-H sample tables in `sandbox.recon_demo`, with errors put in on purpose. Say so when you present it.
+
+**Before the meeting (allow 15 minutes)**
+1. `python scripts/demo_data.py break-orders` removes one day of orders from the target.
+2. Migrations > Retail data warehouse > **Run all**. Wait until nothing is running. Orders and Products fail; the rest passes.
+3. Have this command ready in a terminal: `python scripts/demo_data.py fix-orders`.
+
+**The demo (about 6 minutes)**
+1. **Overview**: how much of the migration is validated, and what needs attention. **Present** gives a full screen.
+2. Under "Needs attention", open **Orders**. Summary says 3,103 rows are missing. **Differences** lists them.
+3. Run `fix-orders` in the terminal. It stands for the migration team loading the missing day.
+4. **Run again**. The check takes 1 to 2 minutes. Meanwhile show **Connections** or **Add tables**.
+5. Back on **Overview**, Orders is green and the percentage is higher.
+6. Migrations > Retail data warehouse > **Report**, then **Print or save as PDF**.
+
+**Good to know**
+- `seed` recreates all the demo tables with every error; `fix-customers` and `fix-parts` correct the other two.
+- "Connected systems trial" shows SQL Server and Power BI on small test tables. Both live on the Fabric trial, which ends about 2027-02-12.

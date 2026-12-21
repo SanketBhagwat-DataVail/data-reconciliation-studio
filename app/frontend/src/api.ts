@@ -47,7 +47,11 @@ export interface Schedule {
 
 export interface Definition {
   definition_id: string;
+  /** The identifier; `title` is what people read. */
   name: string;
+  title: string;
+  migration_id: string | null;
+  migration_name: string | null;
   description: string;
   created_by: string;
   created_at: string;
@@ -100,6 +104,106 @@ export interface DefinitionListItem extends Definition {
   latest_run: RunRow | null;
   active_runs: number;
   schedule: Schedule | null;
+}
+
+// ---------- migrations ----------
+
+export type Bucket = "passed" | "limits" | "not_compared" | "failed" | "not_checked";
+export type BucketCounts = Record<Bucket, number>;
+
+/** One table (or measure) in scope of a migration, and its latest result. */
+export interface MigrationItem {
+  item_id: string;
+  title: string;
+  area: string;
+  source_table: string;
+  target_table: string;
+  source_system: string | null;
+  target_system: string | null;
+  definition_id: string | null;
+  name: string | null;
+  kind: "rows" | "measure";
+  join_keys: string[];
+  bucket: Bucket;
+  /** The settings changed after the last run, so its result no longer counts. */
+  outdated: boolean;
+  running: boolean;
+  scheduled: boolean;
+  last_run:
+    | (Pick<
+        RunRow,
+        | "run_id"
+        | "status"
+        | "started_at"
+        | "ended_at"
+        | "source_rows"
+        | "target_rows"
+        | "version"
+        | "has_results"
+        | "error_message"
+      > & { source_version: number | null; target_version: number | null })
+    | null;
+  /** Null when the rows weren't compared one by one. */
+  rows: {
+    common: number;
+    changed: number;
+    only_source: number;
+    only_target: number;
+    different: number;
+    match_pct: number;
+  } | null;
+  checks_total: number;
+  issues: CheckRow[];
+  limits: string[];
+}
+
+export interface MigrationFields {
+  name: string;
+  description: string;
+  source_label: string;
+  target_label: string;
+}
+
+export interface Trend {
+  unit: "hour" | "day";
+  points: ({ at: string } & BucketCounts)[];
+}
+
+export interface Migration extends MigrationFields {
+  migration_id: string;
+  created_by: string;
+  created_at: string;
+  items: MigrationItem[];
+  /** Tables in scope that this user can't read. */
+  hidden_items: number;
+  summary: {
+    total: number;
+    counts: BucketCounts;
+    validated: number;
+    attention: number;
+    running: number;
+    rows_compared: number;
+    rows_different: number;
+    last_run_at: string | null;
+  };
+  trend: Trend;
+}
+
+export interface NewItem {
+  title: string;
+  area: string;
+  source_table?: string;
+  target_table?: string;
+  definition_id?: string | null;
+}
+
+/** A run in the activity list, with the reconciliation it belongs to. */
+export interface ActivityRun extends RunRow {
+  title: string;
+  name: string;
+  kind: "rows" | "measure";
+  migration_id: string | null;
+  migration_name: string | null;
 }
 
 export interface CheckRow {
@@ -282,6 +386,8 @@ export interface Suggestion {
   mapping: MappingRow[];
   unmatched_source: string[];
   key_candidates: string[];
+  /** Two columns that are unique together, when asked for and no single one is. */
+  key_pair: string[] | null;
   key_profile: KeyProfile | null;
 }
 
@@ -414,6 +520,7 @@ const post = <T,>(path: string, body: unknown) =>
 const put = <T,>(path: string, body: unknown) =>
   request<T>(path, { method: "PUT", body: JSON.stringify(body) });
 const del = <T,>(path: string) => request<T>(path, { method: "DELETE" });
+const migPath = (id: string) => `/api/migrations/${encodeURIComponent(id)}`;
 const defPath = (id: string) => `/api/definitions/${encodeURIComponent(id)}`;
 
 export interface ScheduleIn {
@@ -450,8 +557,23 @@ export const api = {
   wizardSources: () => get<{ items: WizardSource[] }>("/api/wizard/sources"),
   testConnection: (name: string) =>
     post<ConnectionTestResult>(`/api/connections/${encodeURIComponent(name)}/test`, {}),
-  definitions: () =>
-    get<{ definitions: DefinitionListItem[]; warnings: string[] }>("/api/definitions"),
+  definitions: (archived = false) =>
+    get<{ definitions: DefinitionListItem[]; warnings: string[] }>(
+      `/api/definitions${archived ? "?archived=true" : ""}`,
+    ),
+  archiveDefinition: (id: string, restore = false) =>
+    post<{ archived: boolean }>(`${defPath(id)}/archive${restore ? "?restore=true" : ""}`, {}),
+  activity: () => get<{ runs: ActivityRun[]; warnings: string[] }>("/api/runs"),
+  migrations: () => get<{ migrations: Migration[]; warnings: string[] }>("/api/migrations"),
+  migration: (id: string) => get<{ migration: Migration; warnings: string[] }>(migPath(id)),
+  createMigration: (body: MigrationFields) => post<{ migration_id: string }>("/api/migrations", body),
+  updateMigration: (id: string, body: MigrationFields) => put<{ migration_id: string }>(migPath(id), body),
+  archiveMigration: (id: string) => post<{ archived: boolean }>(`${migPath(id)}/archive`, {}),
+  addItems: (id: string, items: NewItem[]) => post<{ added: number }>(`${migPath(id)}/items`, { items }),
+  updateItem: (id: string, item: string, body: { title: string; area: string; definition_id?: string }) =>
+    put<{ item_id: string }>(`${migPath(id)}/items/${encodeURIComponent(item)}`, body),
+  removeItem: (id: string, item: string) =>
+    del<{ removed: boolean }>(`${migPath(id)}/items/${encodeURIComponent(item)}`),
   definition: (id: string) =>
     get<{
       definition: Definition & { config: Record<string, unknown> };
@@ -503,6 +625,7 @@ export const api = {
     target_table: string;
     target_filter?: string | null;
     profile?: boolean;
+    pairs?: boolean;
   }) => post<Suggestion>("/api/wizard/suggest", body),
   validate: (config: unknown, deep: boolean, definitionId?: string) =>
     post<ValidationReport>(

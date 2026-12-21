@@ -15,6 +15,7 @@ import {
   Skeleton,
   SortHeader,
   StatusBadge,
+  SystemIcon,
   Table,
   Warnings,
   ago,
@@ -40,8 +41,8 @@ const STATUS_ORDER = [
 ];
 
 type SortKey = "name" | "result" | "ran";
-export type ListView = { q: string; status: string; kind: string; sort: Sort<SortKey> };
-const DEFAULT_VIEW: ListView = { q: "", status: "", kind: "", sort: { key: "ran", dir: "desc" } };
+export type ListView = { q: string; status: string; kind: string; migration: string; sort: Sort<SortKey> };
+const DEFAULT_VIEW: ListView = { q: "", status: "", kind: "", migration: "", sort: { key: "ran", dir: "desc" } };
 
 // Kept while the page is open, so coming back from a run shows the same list.
 let lastView = DEFAULT_VIEW;
@@ -55,15 +56,16 @@ const rank = (s: string) => {
 function matches(d: DefinitionListItem, v: ListView, ignoreStatus = false) {
   const q = v.q.trim().toLowerCase();
   return (
-    (!q || [d.name, d.source_table, d.target_table].some((s) => s.toLowerCase().includes(q))) &&
+    (!q || [d.title, d.name, d.source_table, d.target_table].some((s) => s.toLowerCase().includes(q))) &&
     (!v.kind || d.kind === v.kind) &&
+    (!v.migration || (d.migration_id ?? "none") === v.migration) &&
     (ignoreStatus || !v.status || statusOf(d) === v.status)
   );
 }
 
 export function applyView(all: DefinitionListItem[], v: ListView): DefinitionListItem[] {
   const sign = v.sort.dir === "asc" ? 1 : -1;
-  const byName = (a: DefinitionListItem, b: DefinitionListItem) => a.name.localeCompare(b.name);
+  const byName = (a: DefinitionListItem, b: DefinitionListItem) => a.title.localeCompare(b.title);
   return all
     .filter((d) => matches(d, v))
     .sort((a, b) => {
@@ -90,18 +92,30 @@ export function statusCounts(all: DefinitionListItem[], v: ListView): [string, n
 }
 
 export function DefinitionsPage() {
-  const [load, retry, refresh] = useLoad(api.definitions, []);
+  const [hidden, setHidden] = useState(false);
+  const [load, retry, refresh] = useLoad(() => api.definitions(hidden), [hidden]);
   const active = load.state === "ready" && load.data.definitions.some((d) => d.active_runs > 0);
   useInterval(() => refresh(false), POLL_MS, active);
   return (
     <>
       <PageHeader
-        title="Reconciliations"
-        description="Checks that compare a source with a target. You see the checks whose data you can read."
+        title={hidden ? "Hidden reconciliations" : "Reconciliations"}
+        description={
+          hidden
+            ? "Checks taken off the lists. Their runs are kept; show one again to use it."
+            : "Checks that compare a source with a target. You see the checks whose data you can read."
+        }
         actions={
-          <ButtonLink variant="primary" href="#/new">
-            New reconciliation
-          </ButtonLink>
+          <>
+            <Button variant="quiet" onClick={() => setHidden(!hidden)}>
+              {hidden ? "Back to the list" : "Show hidden"}
+            </Button>
+            {!hidden && (
+              <ButtonLink variant="primary" href="#/new">
+                New reconciliation
+              </ButtonLink>
+            )}
+          </>
         }
       />
       {load.state === "loading" && (
@@ -113,7 +127,9 @@ export function DefinitionsPage() {
       {load.state === "ready" && (
         <>
           <Warnings items={load.data.warnings} />
-          {load.data.definitions.length === 0 ? (
+          {hidden ? (
+            <HiddenList items={load.data.definitions} onChange={() => refresh()} />
+          ) : load.data.definitions.length === 0 ? (
             <EmptyState
               title="No reconciliations yet"
               action={
@@ -134,6 +150,48 @@ export function DefinitionsPage() {
   );
 }
 
+function HiddenList({ items, onChange }: { items: DefinitionListItem[]; onChange: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!items.length) return <EmptyState title="Nothing is hidden" />;
+  return (
+    <>
+      {error && <ErrorState message={error} />}
+      <Table page>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Source → target</th>
+            <th>
+              <span className="sr-only">Show again</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((d) => (
+            <tr key={d.definition_id}>
+              <td className="def-name">{d.title}</td>
+              <td className="mono small wrap-any">
+                {d.source_table} → {d.target_table}
+              </td>
+              <td className="row-action">
+                <Button
+                  size="small"
+                  aria-label={`Show ${d.title} again`}
+                  onClick={() =>
+                    api.archiveDefinition(d.definition_id, true).then(onChange, (e: Error) => setError(e.message))
+                  }
+                >
+                  Show again
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </>
+  );
+}
+
 export function DefinitionList({
   items,
   onStarted,
@@ -146,11 +204,12 @@ export function DefinitionList({
     lastView = { ...view, ...part };
     setView(lastView);
   };
-  const clear = () => change({ q: "", status: "", kind: "" });
+  const clear = () => change({ q: "", status: "", kind: "", migration: "" });
   const shown = applyView(items, view);
   const counts = statusCounts(items, view);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
   const onSort = (sort: Sort<SortKey>) => change({ sort });
+  const migrations = new Map(items.filter((d) => d.migration_id).map((d) => [d.migration_id!, d.migration_name!]));
 
   return (
     <>
@@ -170,6 +229,17 @@ export function DefinitionList({
           <option value="rows">Row checks</option>
           <option value="measure">Measure checks</option>
         </Select>
+        {migrations.size > 0 && (
+          <Select aria-label="Migration" value={view.migration} onChange={(e) => change({ migration: e.target.value })}>
+            <option value="">All migrations</option>
+            {[...migrations].map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+            <option value="none">Not in a migration</option>
+          </Select>
+        )}
         <span className="hint toolbar-count" role="status">
           {shown.length === items.length ? `${items.length} checks` : `${shown.length} of ${items.length} checks`}
         </span>
@@ -234,10 +304,12 @@ function DefinitionRow({ d, onStarted }: { d: DefinitionListItem; onStarted: () 
         <td>
           <span className="def-name">
             <Link to={`/definitions/${d.definition_id}`}>
-              <Breakable text={d.name} />
+              <Breakable text={d.title} />
             </Link>
           </span>
-          <div className="hint">{d.kind === "measure" ? "Measure check · consumption layer" : "Row check"}</div>
+          <div className="hint">{d.kind === "measure" ? "Measure check · consumption layer" : "Row check"}
+            {d.migration_name && ` · ${d.migration_name}`}
+          </div>
           {d.description && (
             <div className="hint clamp" title={d.description}>
               {d.description}
@@ -246,11 +318,10 @@ function DefinitionRow({ d, onStarted }: { d: DefinitionListItem; onStarted: () 
         </td>
         <td className="mono small tables">
           <div>
-            <Breakable text={d.source_table} />
+            <SystemIcon system={d.source_system} /> <Breakable text={d.source_table} />
           </div>
           <div>
-            →&nbsp;
-            <Breakable text={d.target_table} />
+            <SystemIcon system={d.target_system} /> <Breakable text={d.target_table} />
           </div>
         </td>
         <td>
@@ -294,7 +365,7 @@ function DefinitionRow({ d, onStarted }: { d: DefinitionListItem; onStarted: () 
           <Button
             size="small"
             disabled={run.busy || running}
-            aria-label={`Run ${d.name}`}
+            aria-label={`Run ${d.title}`}
             onClick={() => run.start()}
           >
             {run.busy ? "Checking…" : running ? "Running…" : "Run"}
