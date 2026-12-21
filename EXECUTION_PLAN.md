@@ -182,6 +182,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 - An empty state that points to "New reconciliation", plus loading and error states.
 - **Done when:** a user can tell at a glance which checks failed most recently and run one, plus the common done-when.
 
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`app/frontend/src/list.tsx`). Newest runs first; result filters with counts; Run per row, with a refusal shown under the row. No API change.
+
 #### UI2. New-check wizard (row checks and measure checks)
 - A stepper at the top shows every step, the current one and what's done; the first choice is "Rows of two tables" or "Measure check (consumption layer)".
 - The same field layout on every step. Validation messages appear next to the field they're about, not only at the end.

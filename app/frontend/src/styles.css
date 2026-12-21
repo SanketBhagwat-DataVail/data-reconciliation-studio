@@ -186,11 +186,15 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 .plain { padding-left: var(--space-5); margin: 0 0 var(--space-3); }
 .indent { margin-left: 26px; }
 
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
 .icon { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
 
 /* ---------- app shell ---------- */
 .skip {
-  position: absolute; left: var(--space-2); top: -40px; z-index: 20;
+  position: absolute; left: var(--space-2); top: -100px; z-index: 20;
   padding: var(--space-2) var(--space-3); background: var(--color-surface); color: var(--color-text);
   border: 1px solid var(--color-border); border-radius: var(--radius); box-shadow: var(--shadow-2);
 }
@@ -366,6 +370,37 @@ th .sort {
 th .sort .icon { width: 12px; height: 12px; opacity: 0.7; }
 th[aria-sort="none"] .sort .icon { opacity: 0.35; }
 .value { display: inline-block; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+
+/* Scrolls with the page: the header sticks under the top bar. */
+.table-frame.page { overflow: visible; max-height: none; }
+.table-frame.page table.grid { overflow: visible; }
+.table-frame.page th { top: var(--topbar-h); }
+.table-frame.page th:first-child { border-top-left-radius: var(--radius-lg); }
+.table-frame.page th:last-child { border-top-right-radius: var(--radius-lg); }
+@media (max-width: 860px) {
+  .table-frame.page { overflow-x: auto; }
+  .table-frame.page th { position: static; }
+}
+.definitions td:first-child { min-width: 170px; }
+.def-name { font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+.definitions .tables { overflow-wrap: anywhere; min-width: 200px; }
+.definitions .ran { min-width: 116px; font-size: var(--text-sm); }
+.definitions .ran .hint { white-space: nowrap; }
+.definitions .state-error { padding: var(--space-3) var(--space-4); margin: 0; }
+.definitions .row-action { text-align: right; white-space: nowrap; }
+.clamp {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  max-width: 44ch; overflow-wrap: anywhere;
+}
+
+/* ---------- list toolbar ---------- */
+.toolbar { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+.toolbar-count { margin-left: auto; }
+.search-box { position: relative; flex: 0 1 320px; }
+.search-box > .icon { position: absolute; left: var(--space-2); top: 8px; color: var(--color-text-2); pointer-events: none; }
+.search-box input { width: 100%; padding-left: 30px; }
+.toolbar + .chips { margin: var(--space-3) 0 var(--space-4); }
+.chip-n { font-variant-numeric: tabular-nums; margin-left: 2px; }
 
 /* ---------- badges (verdicts and states: word + icon, never colour alone) ---------- */
 .badge {

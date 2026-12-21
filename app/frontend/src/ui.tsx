@@ -212,6 +212,9 @@ function statusInfo(s: string) {
   return STATUS[s] ?? { tone: "muted" as Tone, icon: "none" as IconName, label: label(s) };
 }
 
+/** The words for a run status or verdict, as shown in its badge. */
+export const statusLabel = (s: string) => statusInfo(s).label;
+
 export function StatusBadge({
   status,
   size,
@@ -591,9 +594,18 @@ export function SearchPicker({
 }
 
 /** A table in a scrolling frame with a sticky header. */
-export function Table({ className, children }: { className?: string; children: ReactNode }) {
+export function Table({
+  className,
+  page,
+  children,
+}: {
+  className?: string;
+  /** Scroll with the page (header sticks under the top bar) instead of inside the frame. */
+  page?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="table-frame">
+    <div className={`table-frame${page ? " page" : ""}`}>
       <table className={`grid${className ? ` ${className}` : ""}`}>{children}</table>
     </div>
   );
@@ -607,9 +619,12 @@ export function SortHeader<K extends string>({
   col,
   sort,
   onSort,
+  first = "asc",
   className,
 }: {
   label: ReactNode;
+  /** Direction of the first click. */
+  first?: "asc" | "desc";
   col: K;
   sort: Sort<K>;
   onSort: (s: Sort<K>) => void;
@@ -621,7 +636,7 @@ export function SortHeader<K extends string>({
       <button
         type="button"
         className="sort"
-        onClick={() => onSort({ key: col, dir: on && sort.dir === "asc" ? "desc" : "asc" })}
+        onClick={() => onSort({ key: col, dir: on ? (sort.dir === "asc" ? "desc" : "asc") : first })}
       >
         {text}
         <Icon name={on ? (sort.dir === "asc" ? "sortUp" : "sortDown") : "sort"} />
@@ -696,6 +711,19 @@ export function when(ts: string | null | undefined): string {
   return isNaN(d.getTime())
     ? ts
     : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+/** "3 hours ago"; empty without a time. */
+export function ago(ts: string | null | undefined, now = Date.now()): string {
+  const s = ts ? (Date.parse(ts) - now) / 1000 : NaN;
+  if (isNaN(s)) return "";
+  const abs = Math.abs(s);
+  if (abs < 60) return "just now";
+  if (abs < 3600) return rtf.format(Math.round(s / 60), "minute");
+  if (abs < 86400) return rtf.format(Math.round(s / 3600), "hour");
+  return rtf.format(Math.round(s / 86400), "day");
 }
 
 export function duration(start: string | null, end: string | null): string {

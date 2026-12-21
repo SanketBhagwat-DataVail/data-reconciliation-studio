@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type CheckRow, type Issue, type RunRow, type VersionRow } from "./api";
-import { SchedulePanel, apiErrorIssues, describeCron } from "./schedule";
+import { SchedulePanel, apiErrorIssues } from "./schedule";
 import {
   ACTIVE_STATUSES,
   Empty,
@@ -22,10 +22,10 @@ import { Investigation } from "./investigate";
 import { ConsumptionBanner, EvidencePanel, MeasureInvestigation, measureCheckLabel } from "./measure_results";
 import { IssueList } from "./wizard";
 
-const POLL_MS = 5000;
+export const POLL_MS = 5000;
 
 /** Start a run; reports refusals (validation issues) to the caller. */
-function useRunNow(definitionId: string, onStarted: (runId: string) => void) {
+export function useRunNow(definitionId: string, onStarted: (runId: string) => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; issues: Issue[] | null } | null>(null);
   async function start(version?: number) {
@@ -44,7 +44,7 @@ function useRunNow(definitionId: string, onStarted: (runId: string) => void) {
   return { busy, error, start };
 }
 
-function RunError({ error }: { error: { message: string; issues: Issue[] | null } | null }) {
+export function RunError({ error }: { error: { message: string; issues: Issue[] | null } | null }) {
   if (!error) return null;
   return (
     <div className="state state-error" role="alert">
@@ -58,102 +58,6 @@ function RunError({ error }: { error: { message: string; issues: Issue[] | null 
 function startedBy(r: RunRow) {
   if (r.trigger === "schedule") return "Schedule";
   return r.requested_by ?? "—";
-}
-
-// ---------- Definitions list ----------
-
-export function DefinitionsPage() {
-  const [load, retry, refresh] = useLoad(api.definitions, []);
-  const active = load.state === "ready" && load.data.definitions.some((d) => d.active_runs > 0);
-  useInterval(() => refresh(false), POLL_MS, active);
-  return (
-    <>
-      <PageHeader
-        title="Reconciliations"
-        description="Checks that compare a source table with a target table. Only checks on tables you can read are listed."
-        actions={
-          <a className="btn primary" href="#/new">
-            New reconciliation
-          </a>
-        }
-      />
-      {load.state === "loading" && <Loading />}
-      {load.state === "error" && <ErrorState message={load.message} status={load.status} retry={retry} />}
-      {load.state === "ready" && (
-        <>
-          <Warnings items={load.data.warnings} />
-          {load.data.definitions.length === 0 ? (
-            <Empty title="No reconciliations to show">
-              Either none exist yet, or you don't have read access to the tables they compare.{" "}
-              <Link to="/new">Create one</Link>.
-            </Empty>
-          ) : (
-            <table className="grid">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Source → target</th>
-                  <th>Last result</th>
-                  <th>Last run</th>
-                  <th>Schedule</th>
-                  <th className="num">Runs</th>
-                </tr>
-              </thead>
-              <tbody>
-                {load.data.definitions.map((d) => (
-                  <tr key={d.definition_id}>
-                    <td>
-                      <Link to={`/definitions/${d.definition_id}`}>{d.name}</Link>
-                      {d.kind === "measure" && (
-                        <div>
-                          <span className="badge info" title="Compares what the reports show, not single rows">
-                            Measure check · consumption layer
-                          </span>
-                        </div>
-                      )}
-                      {d.description && <div className="hint">{d.description}</div>}
-                    </td>
-                    <td className="mono small">
-                      {d.source_table}
-                      <br />→ {d.target_table}
-                    </td>
-                    <td>
-                      <StatusBadge status={d.latest_run?.status} />
-                      {d.latest_run && failedText(d.latest_run)}
-                    </td>
-                    <td>
-                      {d.latest_run?.has_results ? (
-                        <Link to={`/runs/${d.latest_run.run_id}`}>
-                          {when(d.latest_run.started_at)}
-                        </Link>
-                      ) : (
-                        when(d.latest_run?.started_at)
-                      )}
-                    </td>
-                    <td className="small">
-                      {d.schedule
-                        ? `${describeCron(d.schedule.cron, d.schedule.timezone)}${d.schedule.paused ? " · paused" : ""}`
-                        : "—"}
-                    </td>
-                    <td className="num">{d.run_count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </>
-      )}
-    </>
-  );
-}
-
-function failedText(r: RunRow) {
-  if (r.status !== "FAILED" || !r.checks_failed) return null;
-  return (
-    <span className="hint inline">
-      {r.checks_failed} of {r.checks_total} checks failed
-    </span>
-  );
 }
 
 // ---------- Definition + run history ----------
