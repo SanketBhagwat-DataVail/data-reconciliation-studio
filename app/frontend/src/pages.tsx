@@ -7,6 +7,7 @@ import {
   ErrorState,
   Link,
   Loading,
+  PageHeader,
   StatusBadge,
   VerdictBadge,
   Warnings,
@@ -67,18 +68,15 @@ export function DefinitionsPage() {
   useInterval(() => refresh(false), POLL_MS, active);
   return (
     <>
-      <header className="page-head split">
-        <div>
-          <h1>Reconciliations</h1>
-          <p className="sub">
-            Checks that compare a source table with a target table. Only checks on tables you can
-            read are listed.
-          </p>
-        </div>
-        <a className="btn primary" href="#/new">
-          New reconciliation
-        </a>
-      </header>
+      <PageHeader
+        title="Reconciliations"
+        description="Checks that compare a source table with a target table. Only checks on tables you can read are listed."
+        actions={
+          <a className="btn primary" href="#/new">
+            New reconciliation
+          </a>
+        }
+      />
       {load.state === "loading" && <Loading />}
       {load.state === "error" && <ErrorState message={load.message} status={load.status} retry={retry} />}
       {load.state === "ready" && (
@@ -188,25 +186,23 @@ export function DefinitionPage({ id, savedVersion }: { id: string; savedVersion?
   const { definition: d, versions, runs, schedule, can_run, warnings } = load.data;
   return (
     <>
-      <nav className="crumbs">
-        <Link to="/">Reconciliations</Link> / {d.name}
-      </nav>
-      <header className="page-head split">
-        <div>
-          <h1>{d.name}</h1>
-          {d.description && <p className="sub">{d.description}</p>}
-        </div>
-        <div className="actions">
-          {can_run && (
-            <button className="btn primary" disabled={run.busy} onClick={() => run.start()}>
-              {run.busy ? "Checking…" : "Run now"}
-            </button>
-          )}
-          <a className="btn" href={`#/definitions/${d.definition_id}/edit`}>
-            Edit configuration
-          </a>
-        </div>
-      </header>
+      <PageHeader
+        crumbs={[{ label: "Reconciliations", to: "/" }, { label: d.name }]}
+        title={d.name}
+        description={d.description || undefined}
+        actions={
+          <>
+            {can_run && (
+              <button className="btn primary" disabled={run.busy} onClick={() => run.start()}>
+                {run.busy ? "Checking…" : "Run now"}
+              </button>
+            )}
+            <a className="btn" href={`#/definitions/${d.definition_id}/edit`}>
+              Edit configuration
+            </a>
+          </>
+        }
+      />
       <RunError error={run.error} />
       {started && (
         <p className="notice" role="status">
@@ -454,16 +450,19 @@ export function RunPage({ runId }: { runId: string }) {
 
   return (
     <>
-      <nav className="crumbs">
-        <Link to="/">Reconciliations</Link> /{" "}
-        <Link to={`/definitions/${d.definition_id}`}>{d.name}</Link> / Run {run.run_id}
-      </nav>
-      <header className="page-head split">
-        <div>
-          <h1>
+      <PageHeader
+        crumbs={[
+          { label: "Reconciliations", to: "/" },
+          { label: d.name, to: `/definitions/${d.definition_id}` },
+          { label: `Run ${run.run_id}` },
+        ]}
+        title={
+          <>
             Run {run.run_id} <StatusBadge status={run.status} />
-          </h1>
-          <p className="sub">
+          </>
+        }
+        description={
+          <>
             {when(run.started_at)} · {active ? "running" : duration(run.started_at, run.ended_at)}{" "}
             · config v{run.version}
             {run.trigger === "schedule"
@@ -471,22 +470,24 @@ export function RunPage({ runId }: { runId: string }) {
               : run.requested_by
                 ? ` · started by ${run.requested_by}`
                 : ""}
-          </p>
-        </div>
-        <div className="actions">
-          {run.active && <CancelButton runId={run.run_id} onDone={() => refresh()} />}
-          {!active && run.status !== "PASSED" && run.status !== "PASSED_WITH_LIMITS" && (
-            <button
-              className="btn"
-              disabled={again.busy}
-              onClick={() => again.start(run.version ?? undefined)}
-              title={`Runs config v${run.version} again`}
-            >
-              {again.busy ? "Checking…" : "Run again"}
-            </button>
-          )}
-        </div>
-      </header>
+          </>
+        }
+        actions={
+          <>
+            {run.active && <CancelButton runId={run.run_id} onDone={() => refresh()} />}
+            {!active && run.status !== "PASSED" && run.status !== "PASSED_WITH_LIMITS" && (
+              <button
+                className="btn"
+                disabled={again.busy}
+                onClick={() => again.start(run.version ?? undefined)}
+                title={`Runs config v${run.version} again`}
+              >
+                {again.busy ? "Checking…" : "Run again"}
+              </button>
+            )}
+          </>
+        }
+      />
       <RunError error={again.error} />
       {active && (
         <p className="notice" role="status">

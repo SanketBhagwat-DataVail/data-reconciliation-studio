@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, api, type ModelMeta, type ValidationReport } from "./api";
 import { emptyTable, fullName, tableChosen, type TableSel } from "./form";
-import { ErrorState, Link, Loading, useLoad, type Load } from "./ui";
+import { ErrorState, Loading, PageHeader, useLoad, type Load } from "./ui";
 import { IssueList, Select, TablePicker } from "./wizard";
 
 // Measure check (consumption layer, PB4): Power BI model ↔ Databricks table, or model ↔ model.
@@ -343,24 +343,23 @@ export function MeasureWizard({ definitionId, config }: { definitionId?: string;
 
   return (
     <>
-      <nav className="crumbs">
-        <Link to="/">Reconciliations</Link> /{" "}
-        {editing ? (
-          <>
-            <Link to={`/definitions/${definitionId}`}>{form.name || "…"}</Link> / Edit
-          </>
-        ) : (
-          "New measure check"
-        )}
-      </nav>
-      <header className="page-head">
-        <h1>{editing ? `Edit ${form.name}` : "New measure check (consumption layer)"}</h1>
-        <p className="sub">
-          Compare a Power BI semantic model's measures with Databricks at a grain such as month ×
-          region. Measure checks complement row checks: they catch differences in what the model
-          reports, not in single rows.
-        </p>
-      </header>
+      <PageHeader
+        crumbs={
+          editing
+            ? [
+                { label: "Reconciliations", to: "/" },
+                { label: form.name || "…", to: `/definitions/${definitionId}` },
+                { label: "Edit" },
+              ]
+            : [
+                { label: "Reconciliations", to: "/" },
+                { label: "New", to: "/new" },
+                { label: "Measure check" },
+              ]
+        }
+        title={editing ? `Edit ${form.name}` : "New measure check (consumption layer)"}
+        description="Compare a Power BI semantic model's measures with Databricks at a grain such as month × region. Measure checks complement row checks: they catch differences in what the model reports, not in single rows."
+      />
 
       <ol className="stepper">
         {STEPS.map((label, i) => (

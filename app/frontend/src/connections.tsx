@@ -8,7 +8,7 @@ import {
   type ConnectionTypeSchema,
   type ConnectionView,
 } from "./api";
-import { Empty, ErrorState, Link, Loading, useLoad, when } from "./ui";
+import { Empty, ErrorState, Link, Loading, PageHeader, useLoad, when } from "./ui";
 
 // ---------- list ----------
 
@@ -17,18 +17,15 @@ export function ConnectionsPage() {
   const [load, retry] = useLoad(() => api.connections(archived), [archived]);
   return (
     <>
-      <header className="page-head split">
-        <div>
-          <h1>Connections</h1>
-          <p className="sub">
-            Sources and targets outside this workspace. Credentials are stored in Unity Catalog
-            and are never shown again. Changes run as you, with your Unity Catalog privileges.
-          </p>
-        </div>
-        <a className="btn primary" href="#/connections/new">
-          Add connection
-        </a>
-      </header>
+      <PageHeader
+        title="Connections"
+        description="Sources and targets outside this workspace. Credentials are stored in Unity Catalog and are never shown again. Changes run as you, with your Unity Catalog privileges."
+        actions={
+          <a className="btn primary" href="#/connections/new">
+            Add connection
+          </a>
+        }
+      />
       <label className="check">
         <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />{" "}
         Show archived
@@ -215,17 +212,18 @@ function ConnectionForm({
 
   return (
     <>
-      <header className="page-head">
-        <p className="small">
-          <Link to="/connections">Connections</Link> /
-        </p>
-        <h1>{existing ? existing.name : "Add connection"}</h1>
-        <p className="sub">
-          {existing
+      <PageHeader
+        crumbs={[
+          { label: "Connections", to: "/connections" },
+          { label: existing ? existing.name : "Add connection" },
+        ]}
+        title={existing ? existing.name : "Add connection"}
+        description={
+          existing
             ? `${existing.type_label} · owner ${existing.owner ?? "—"}`
-            : "Pick the kind of system, then fill in how to reach it and how to sign in."}
-        </p>
-      </header>
+            : "Pick the kind of system, then fill in how to reach it and how to sign in."
+        }
+      />
 
       {saved && !error && (
         <div className="state" role="status">

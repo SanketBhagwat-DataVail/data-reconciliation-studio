@@ -13,7 +13,7 @@ import {
   type TableSel,
 } from "./form";
 import { MeasureWizard } from "./measure";
-import { ErrorState, Link, Loading, num, useLoad } from "./ui";
+import { ErrorState, Loading, PageHeader, num, useLoad } from "./ui";
 
 const STEPS = ["Tables", "Columns and keys", "Checks", "Review and save"];
 const NUMERIC = /^(tinyint|smallint|int|integer|bigint|decimal|numeric|float|double|real)/i;
@@ -89,24 +89,27 @@ function RowWizard({ definitionId }: { definitionId?: string }) {
 
   return (
     <>
-      <nav className="crumbs">
-        <Link to="/">Reconciliations</Link> /{" "}
-        {editing ? (
-          <>
-            <Link to={`/definitions/${definitionId}`}>{form.name || "…"}</Link> / Edit
-          </>
-        ) : (
-          "New reconciliation"
-        )}
-      </nav>
-      <header className="page-head">
-        <h1>{editing ? `Edit ${form.name}` : "New reconciliation"}</h1>
-        <p className="sub">
-          {editing
+      <PageHeader
+        crumbs={
+          editing
+            ? [
+                { label: "Reconciliations", to: "/" },
+                { label: form.name || "…", to: `/definitions/${definitionId}` },
+                { label: "Edit" },
+              ]
+            : [
+                { label: "Reconciliations", to: "/" },
+                { label: "New", to: "/new" },
+                { label: "Rows of two tables" },
+              ]
+        }
+        title={editing ? `Edit ${form.name}` : "New reconciliation"}
+        description={
+          editing
             ? "Saving creates a new version. Earlier versions and their runs stay as they are."
-            : "Pick two tables, confirm how their columns line up, choose the checks, then save."}
-        </p>
-      </header>
+            : "Pick two tables, confirm how their columns line up, choose the checks, then save."
+        }
+      />
 
       <ol className="stepper">
         {STEPS.map((label, i) => (
@@ -198,13 +201,11 @@ export function WizardPage({ definitionId, kind }: { definitionId?: string; kind
   if (kind === "measure") return <MeasureWizard />;
   return (
     <>
-      <nav className="crumbs">
-        <Link to="/">Reconciliations</Link> / New
-      </nav>
-      <header className="page-head">
-        <h1>New reconciliation</h1>
-        <p className="sub">What do you want to compare?</p>
-      </header>
+      <PageHeader
+        crumbs={[{ label: "Reconciliations", to: "/" }, { label: "New" }]}
+        title="New reconciliation"
+        description="What do you want to compare?"
+      />
       <div className="two">
         <a className="panel choice" href="#/new?kind=rows">
           <h2>Rows of two tables</h2>

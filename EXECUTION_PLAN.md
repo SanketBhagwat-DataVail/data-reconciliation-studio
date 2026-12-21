@@ -168,6 +168,8 @@ Each slice runs end to end (config → run → result visible) before the next o
 - App shell: one top bar with the app name and the signed-in user, navigation between Reconciliations and Connections, and the same page header pattern on every page.
 - **Done when:** every page renders inside the shell; no colour is hard-coded outside the tokens (checked with grep); plus the common done-when above.
 
+- **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user. Side navigation (an icon rail below about 1180 px), light/dark/system switch, all pages on the shared `PageHeader`. Text and background token pairs checked for WCAG AA in both modes. The favicon's colour is the one exception to the tokens (it can't read CSS).
+
 #### UI1. Reconciliation list
 - A table, one row per reconciliation:
   - name;
