@@ -36,6 +36,7 @@ import {
   Card,
   ErrorState,
   Icon,
+  Link,
   Loading,
   PageHeader,
   SearchPicker,
@@ -335,7 +336,8 @@ export function WizardPage({ definitionId, kind }: { definitionId?: string; kind
           example="Example: an orders table before and after a migration."
         >
           Compares a table with its source, row by row and column by column. Finds missing rows, changed
-          values, and different counts and totals.
+          values, and different counts and totals. Works with Databricks and SQL Server tables; for Power
+          BI, use a measure check.
         </KindChoice>
         <KindChoice
           kind="measure"
@@ -382,7 +384,7 @@ function TablesStep({ form, update, tried, validation: v }: StepProps) {
           <TablePicker
             label="Source table"
             help="The table you migrated from."
-            connections
+            side="source"
             missing={tried}
             value={form.source}
             onChange={(t) => update({ source: t })}
@@ -393,6 +395,7 @@ function TablesStep({ form, update, tried, validation: v }: StepProps) {
           <TablePicker
             label="Target table"
             help="The table that should match it."
+            side="target"
             missing={tried}
             value={form.target}
             onChange={(t) => update({ target: t })}
@@ -458,18 +461,26 @@ export function TablePicker(props: {
   onChange: (t: TableSel) => void;
   /** Pick a schema, not a table. */
   schemaOnly?: boolean;
-  /** Also offer the connections the user can use (source side). */
-  connections?: boolean;
+  /** Which side this is: shows the system field first. A source can come from a connection
+   * the user can use; a target is always a Databricks table (the engine's rule). */
+  side?: "source" | "target";
   missing?: boolean;
 }) {
   const { value: v, onChange, missing } = props;
   const empty = Promise.resolve({ items: [] as string[] });
   const [cats] = useLoad(api.catalogs, []);
+  const source = props.side === "source";
   const [sources] = useLoad(
-    () => (props.connections ? api.wizardSources() : Promise.resolve({ items: [] })),
-    [props.connections],
+    () => (source ? api.wizardSources() : Promise.resolve({ items: [] })),
+    [source],
   );
   const conns = sources.state === "ready" ? sources.data.items : [];
+  const noConns = source && sources.state === "ready" && !conns.length;
+  const [access] = useLoad(
+    () => (noConns ? api.connectionsAccess() : Promise.resolve({ admin: false })),
+    [noConns],
+  );
+  const admin = access.state === "ready" && access.data.admin;
   const [schemas] = useLoad(() => (v.catalog ? api.schemas(v.catalog) : empty), [v.catalog]);
   const [tables] = useLoad(
     () => (v.catalog && v.schema && !props.schemaOnly ? api.tables(v.catalog, v.schema) : empty),
@@ -481,15 +492,28 @@ export function TablePicker(props: {
     <fieldset className="picker">
       <legend>{props.label}</legend>
       <p className="hint">{props.help}</p>
-      {conns.length > 0 && (
+      {props.side === "target" && (
         <div className="field">
-          <span>From</span>
+          <span>Target system</span>
           <SearchPicker
-            label={`${props.label}: from`}
+            label={`${props.label}: target system`}
+            value=""
+            options={[{ value: "", label: "Databricks" }]}
+            disabled
+            onChange={() => undefined}
+          />
+          <span className="hint">Targets must be Databricks tables for now.</span>
+        </div>
+      )}
+      {source && (
+        <div className="field">
+          <span>Source system</span>
+          <SearchPicker
+            label={`${props.label}: source system`}
             value={v.connection ?? ""}
             options={[
               { value: "", label: "Databricks" },
-              ...conns.map((c) => ({ value: c.connection, label: c.connection, hint: c.label })),
+              ...conns.map((c) => ({ value: c.connection, label: `${c.label}: ${c.connection}` })),
             ]}
             onChange={(name) => {
               const c = conns.find((x) => x.connection === name);
@@ -500,6 +524,18 @@ export function TablePicker(props: {
               );
             }}
           />
+          {sources.state === "error" && <Problem>{sources.message}</Problem>}
+          {noConns && (
+            <span className="hint">
+              No SQL Server connections available to you. Ask a connection admin
+              {admin && (
+                <>
+                  , or set one up in <Link to="/connections">Connections</Link>
+                </>
+              )}
+              .
+            </span>
+          )}
         </div>
       )}
       {!v.connection && (
