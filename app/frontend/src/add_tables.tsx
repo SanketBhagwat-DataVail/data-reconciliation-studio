@@ -159,14 +159,18 @@ const readable = (t: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
-/** An identifier for the check that no other reconciliation uses. */
-function checkName(m: Migration, table: string, taken: Set<string>): string {
+/** The name wanted for a table's check: migration and table, as an identifier. */
+function nameBase(m: Migration, table: string): string {
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  let base = `${slug(m.name)}_${slug(table)}`;
-  if (!/^[a-z_]/.test(base)) base = `m_${base}`;
-  base = base.slice(0, 240);
-  let name = base;
-  for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+  const base = `${slug(m.name)}_${slug(table)}`;
+  return (/^[a-z_]/.test(base) ? base : `m_${base}`).slice(0, 240);
+}
+
+/** The server's free name (it knows hidden reconciliations too), made unique within this
+ * batch: two tables can give the same name. */
+function checkName(free: string, taken: Set<string>): string {
+  let name = free;
+  for (let n = 2; taken.has(name); n++) name = `${free}_${n}`;
   taken.add(name);
   return name;
 }
@@ -222,7 +226,12 @@ function SchemaPairs({ m, taken }: { m: Migration; taken: string[] }) {
     await each(list, async (p) => {
       let part: Partial<Pair>;
       try {
-        const s = await api.suggest({ source_table: full(p.source), target_table: full(p.target), pairs: true });
+        const s = await api.suggest({
+          source_table: full(p.source),
+          target_table: full(p.target),
+          pairs: true,
+          name_base: nameBase(m, p.target.table),
+        });
         const single = s.key_profile?.columns.find((c) => c.unique);
         const key = single ? [single.column] : (s.key_pair ?? []);
         const usable = s.mapping.some((x) => x.source && x.compatible);
@@ -312,7 +321,7 @@ function SchemaPairs({ m, taken }: { m: Migration; taken: string[] }) {
         const keys = p.suggestion!.mapping.map((x) => x.target).filter((x) => lower.includes(x.toLowerCase()));
         const config = toConfig({
           ...emptyForm(),
-          name: checkName(m, p.target.table, names.current),
+          name: checkName(p.suggestion!.name, names.current),
           source: p.source,
           target: p.target,
           rows: rowsFromSuggestion(p.suggestion!, keys),

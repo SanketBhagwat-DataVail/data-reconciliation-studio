@@ -389,7 +389,8 @@ export interface Suggestion {
   /** Two columns that are unique together, when asked for and no single one is. */
   key_pair: string[] | null;
   key_profile: KeyProfile | null;
-  /** The target table's name, or the next one no reconciliation uses (hidden ones included). */
+  /** The name asked for (default: the target table's), or the next one no reconciliation
+   * uses, hidden ones included. */
   name: string;
 }
 
@@ -628,6 +629,8 @@ export const api = {
     target_filter?: string | null;
     profile?: boolean;
     pairs?: boolean;
+    /** The name wanted; the answer's `name` is it or the next free one. */
+    name_base?: string;
   }) => post<Suggestion>("/api/wizard/suggest", body),
   validate: (config: unknown, deep: boolean, definitionId?: string) =>
     post<ValidationReport>(
