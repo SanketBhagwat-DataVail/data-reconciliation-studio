@@ -65,22 +65,17 @@ function Route({ path: full }: { path: string }) {
   return <OverviewPage />;
 }
 
-type Theme = "system" | "light" | "dark";
+type Theme = "light" | "dark";
 const THEME_KEY = "recon-theme";
 const THEMES: { key: Theme; icon: IconName; label: string }[] = [
-  { key: "system", icon: "monitor", label: "Match system" },
   { key: "light", icon: "sun", label: "Light" },
   { key: "dark", icon: "moon", label: "Dark" },
 ];
 
-function readTheme(): Theme {
-  const t = localStorage.getItem(THEME_KEY);
-  return t === "light" || t === "dark" ? t : "system";
-}
+const readTheme = (): Theme => (localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light");
 
 function applyTheme(t: Theme) {
-  if (t === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = t;
+  document.documentElement.dataset.theme = t;
 }
 
 applyTheme(readTheme());
@@ -90,8 +85,7 @@ function ThemeSwitch() {
   const set = (t: Theme) => {
     setTheme(t);
     applyTheme(t);
-    if (t === "system") localStorage.removeItem(THEME_KEY);
-    else localStorage.setItem(THEME_KEY, t);
+    localStorage.setItem(THEME_KEY, t);
   };
   return (
     <div className="theme-switch" role="radiogroup" aria-label="Colour theme">
