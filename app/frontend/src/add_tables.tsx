@@ -354,8 +354,8 @@ function SchemaPairs({ m, taken }: { m: Migration; taken: string[] }) {
     <>
       <Card>
         <div className="two">
-          <TablePicker label="Source schema" help="Where the tables come from." connections schemaOnly value={source} onChange={setSource} />
-          <TablePicker label="Target schema" help="Where they were migrated to." schemaOnly value={target} onChange={setTarget} />
+          <TablePicker label="Source schema" help="Where the tables come from." side="source" schemaOnly value={source} onChange={setSource} />
+          <TablePicker label="Target schema" help="Where they were migrated to." side="target" schemaOnly value={target} onChange={setTarget} />
         </div>
         <div className="actions">
           <Button variant={pairs ? "secondary" : "primary"} disabled={busy || looking || !source.schema || !target.schema} onClick={() => void find()}>
