@@ -198,3 +198,20 @@ def routing_issues(config: ReconConfig) -> tuple[dict | None, list[Issue]]:
 
 def has_errors(issues: list[Issue]) -> bool:
     return any(i.severity == "error" for i in issues)
+
+
+def blocks_data_checks(issues: list[Issue]) -> bool:
+    """Errors that make reading the data pointless. A problem with the name doesn't:
+    the filters and the key can still be checked while the user picks another name."""
+    return any(i.severity == "error" and i.field != "name" for i in issues)
+
+
+def free_name(base: str, taken: set[str]) -> str:
+    """`base`, or the first of base_2, base_3, ... that no reconciliation uses yet,
+    hidden ones included."""
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}_{n}" in taken:
+        n += 1
+    return f"{base}_{n}"

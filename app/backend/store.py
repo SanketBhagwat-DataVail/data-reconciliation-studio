@@ -408,6 +408,14 @@ class Store:
             ).fetchone()
         return row["definition_id"] if row else None
 
+    def names_starting(self, prefix: str) -> set[str]:
+        """Names of every reconciliation, hidden ones included, that start with `prefix`."""
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT name FROM recon.definition WHERE starts_with(name, %s)", (prefix,)
+            ).fetchall()
+        return {r["name"] for r in rows}
+
     def versions_of(self, definition_id: str) -> list[dict]:
         with self.pool.connection() as conn:
             rows = conn.execute(

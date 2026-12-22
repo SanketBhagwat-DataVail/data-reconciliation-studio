@@ -42,6 +42,8 @@ from .store import Store, TokenSource, make_pool
 from .warehouse import SqlError, Warehouse
 from .wizard import (
     Issue,
+    blocks_data_checks,
+    free_name,
     has_errors,
     key_candidates,
     match_columns,
@@ -1416,6 +1418,9 @@ def wizard_suggest(body: SuggestIn, ctx: User) -> dict:
     pair = None
     if body.pairs and profile and not any(c["unique"] for c in profile["columns"]):
         pair = sqlc.unique_pair(ctx.wh, body.target_table, candidates)
+    # The target table's name, or the next free one: hidden reconciliations keep theirs.
+    base = body.target_table.split(".")[-1].strip("`")
+    name = free_name(base, ctx.s.store.names_starting(base))
     return {
         "source_columns": [{"name": k, "type": v} for k, v in source.items()],
         "target_columns": [{"name": k, "type": v} for k, v in target.items()],
@@ -1424,6 +1429,7 @@ def wizard_suggest(body: SuggestIn, ctx: User) -> dict:
         "key_candidates": candidates,
         "key_profile": profile,
         "key_pair": pair,
+        "name": name,
     }
 
 
@@ -1476,9 +1482,9 @@ def validate_config(
         if len(types) == 2:
             plan, more = plan_issues(config, types["source"], types["target"])
             issues += more
-            if plan is not None and not has_errors(issues):
+            if plan is not None and not blocks_data_checks(issues):
                 issues += sqlc.expression_issues(ctx.wh, config)
-            if deep and plan is not None and not has_errors(issues):
+            if deep and plan is not None and not blocks_data_checks(issues):
                 issues += sqlc.key_issues(ctx.wh, config, plan.source_names)
         routing, more = routing_issues(config)
         issues += more

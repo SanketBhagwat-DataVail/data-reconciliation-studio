@@ -195,7 +195,7 @@ function RowWizard({ definitionId }: { definitionId?: string }) {
       });
       setSuggestion(s);
       setSuggestedFor(pair);
-      update({ rows: rowsFromSuggestion(s), name: form.name || form.target.table });
+      update({ rows: rowsFromSuggestion(s), name: form.name || s.name });
       show(1);
       setReached(1);
     } catch (e) {

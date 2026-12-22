@@ -6,7 +6,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from backend.wizard import (
+    Issue,
+    blocks_data_checks,
     compatible,
+    free_name,
     has_errors,
     key_candidates,
     match_columns,
@@ -188,3 +191,19 @@ def test_unique_pair_looks_past_a_nearly_unique_pair(monkeypatch):
     assert unique_pair(PairWarehouse(99, set()), "c.s.t", names) is None
     assert unique_pair(PairWarehouse(10, {("order_id", "line_no")}), "c.s.t", names) is None
     assert unique_pair(wh, "c.s.t", ["order_id"]) is None
+
+
+def test_name_errors_do_not_block_data_checks():
+    taken = Issue("error", "A reconciliation named orders already exists.", "name")
+    note = Issue("info", "Only in target, not compared: etl_load_ts")
+    assert has_errors([taken, note])
+    assert not blocks_data_checks([taken, note])
+    assert blocks_data_checks([taken, Issue("error", "x doesn't exist", "source")])
+    assert blocks_data_checks([Issue("error", "bad key", None)])
+
+
+def test_free_name_skips_taken_names():
+    assert free_name("orders", set()) == "orders"
+    assert free_name("orders", {"orders_target"}) == "orders"
+    assert free_name("orders", {"orders"}) == "orders_2"
+    assert free_name("orders", {"orders", "orders_2", "orders_4"}) == "orders_3"

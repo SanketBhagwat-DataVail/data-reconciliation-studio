@@ -389,6 +389,8 @@ export interface Suggestion {
   /** Two columns that are unique together, when asked for and no single one is. */
   key_pair: string[] | null;
   key_profile: KeyProfile | null;
+  /** The target table's name, or the next one no reconciliation uses (hidden ones included). */
+  name: string;
 }
 
 export interface Issue {
