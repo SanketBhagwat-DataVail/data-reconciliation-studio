@@ -1,7 +1,7 @@
 /* =====================================================================
    Design tokens. Every colour in the app is defined here, in a light and
    a dark set; the rules below use only these variables.
-   The theme is light unless the user picks dark (data-theme="dark").
+   The theme is dark unless the user picks light; printed reports use light.
    Palette: slate neutrals, an indigo accent and an indigo-navy menu.
    States: green (passed), a lighter green (passed with limits: also
    validated), amber (couldn't compare), coral (failed), grey (not checked).
