@@ -214,7 +214,7 @@ Each slice runs end to end (config → run → result visible) before the next o
 
 - **Status: ✅ (2026-12-21).** Deployed to dev and approved by the user (`connections.tsx`, `schedule.tsx`, `pages.tsx`, `ui.tsx`); the old styles are removed. Connections the app doesn't manage are folded away below its own, removing access asks first, and the engine shows only in a run's evidence. Fixed on the way: the run history counted checks that couldn't be compared as passed; it now says how many failed. No API change.
 
-## 3c. Phase 1d — Migration view (approved 2026-12-21)
+## 3c. Phase 1d — Migration view (approved 2026-12-21; merged in pull request #8)
 
 | Step | What | Status |
 |---|---|---|
@@ -583,12 +583,12 @@ Every step of §4a, checked against the Microsoft docs and against the DatavailD
   - **Azure:** owner agreed, per the user, 2026-12-21; budget alert still missing; create nothing yet.
   - 296 unit tests; trial runs on dev for the three checks, a table of mixed types and a SQL Server check.
 
-- **Phase 1d, migration view (2026-12-21)**, built by the UI/UX session on top of `4ec627f`; deployed to dev, on branch `phase-1d-migration-view`:
+- **Phase 1d, migration view (2026-12-21)**, built by the UI/UX session on top of `4ec627f`; deployed to dev and merged to `main` in pull request #8 (`fda931e`, merge `3cdb6ac`):
   - Done: the screens, API and demo data in §3c; 304 unit tests, ruff and tsc pass; main screens checked live in light and dark mode, at 1024 px and in full screen, plus the PDF report.
   - Demo loop on dev: orders fixed, rerun Passed in 74 s, progress 75% to 87%. Latest results: 6 Passed, 1 Passed with limits (Order lines), 1 Failed (Products, planted error left open).
-  - Also changed: column names ending in "key" count as key candidates, and a two-column key can be suggested. The two-column suggestion for Order lines is unit-tested only.
+  - Also changed: column names ending in "key" count as key candidates, and a two-column key can be suggested. Order lines gets `l_orderkey, l_linenumber`, checked live on dev (2026-12-22).
+  - Checked 2026-12-22: the app's missing, extra, changed and matching row counts equal a plain-SQL full outer join on all 8 demo tables (43.3M rows); the browser's "leave site?" warning holds the page while "Run all" starts the checks. The demo is reset to its starting state (orders broken: 75%, Orders and Products Failed).
   - Open: the user's walk-through; a second user with less access, before any client data is shown; a daily schedule for the demo checks (user to decide); removing the hidden throwaway migration "Schema import test" and its 2 checks from dev.
-  - Pull request #7 (`engine-default-and-limits`) was merged on 2026-12-21, before this work, so Phase 1d has its own branch from `main` and needs its own pull request.
 
 ## 7. First execution session (proposed)
 

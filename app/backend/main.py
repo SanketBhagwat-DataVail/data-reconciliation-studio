@@ -1061,6 +1061,10 @@ def get_run(run_id: str, ctx: User) -> dict:
         requested_by=job["requested_by"] if job else None,
         trigger=job["trigger"] if job else None,
     )
+    if not run["requested_by"]:
+        # The Jobs API only lists recent runs; the app's own record covers runs started from it.
+        rid = str(run["run_id"])
+        run["requested_by"] = ctx.s.store.submitters([rid]).get(rid)
     return {
         "run": {**run, "definition_id": ref.definition_id, "version": ref.version},
         "definition": definition_out(definition, placement(ctx)),
