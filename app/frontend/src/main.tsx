@@ -72,7 +72,8 @@ const THEMES: { key: Theme; icon: IconName; label: string }[] = [
   { key: "dark", icon: "moon", label: "Dark" },
 ];
 
-const readTheme = (): Theme => (localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light");
+/** Dark unless the user picked Light. */
+const readTheme = (): Theme => (localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark");
 
 function applyTheme(t: Theme) {
   document.documentElement.dataset.theme = t;
