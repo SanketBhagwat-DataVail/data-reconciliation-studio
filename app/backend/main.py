@@ -1400,6 +1400,7 @@ class SuggestIn(BaseModel):
     target_filter: str | None = None
     profile: bool = True
     pairs: bool = False  # look for a two-column key when no single column is unique
+    name_base: str | None = None  # the name wanted; default: the target table's name
 
 
 @app.post("/api/wizard/suggest")
@@ -1418,8 +1419,8 @@ def wizard_suggest(body: SuggestIn, ctx: User) -> dict:
     pair = None
     if body.pairs and profile and not any(c["unique"] for c in profile["columns"]):
         pair = sqlc.unique_pair(ctx.wh, body.target_table, candidates)
-    # The target table's name, or the next free one: hidden reconciliations keep theirs.
-    base = body.target_table.split(".")[-1].strip("`")
+    # The name wanted, or the next free one: hidden reconciliations keep theirs.
+    base = body.name_base or body.target_table.split(".")[-1].strip("`")
     name = free_name(base, ctx.s.store.names_starting(base))
     return {
         "source_columns": [{"name": k, "type": v} for k, v in source.items()],
