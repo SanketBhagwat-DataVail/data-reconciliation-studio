@@ -24,11 +24,15 @@ export function countBuckets(items: MigrationItem[]): BucketCounts {
 
 export const tables = (n: number) => `${n} ${n === 1 ? "table" : "tables"}`;
 
+/** The state of a table in words, as its badge says it. */
+export const bucketLabel = (item: MigrationItem) =>
+  item.last_run?.status === "ERROR" ? "Error" : info(item.bucket).label;
+
 export function BucketBadge({ item }: { item: MigrationItem }) {
   const b = info(item.bucket);
   return (
     <span className={`badge ${b.tone}`}>
-      <Icon name={b.icon} /> {item.last_run?.status === "ERROR" ? "Error" : b.label}
+      <Icon name={b.icon} /> {bucketLabel(item)}
     </span>
   );
 }

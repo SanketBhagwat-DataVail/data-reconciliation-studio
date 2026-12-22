@@ -2,11 +2,14 @@
 
 import { useState } from "react";
 import { api, type ActivityRun } from "./api";
+import { appLink, downloadCsv, fileName, stamp } from "./csv";
 import { CancelButton, POLL_MS } from "./pages";
 import {
+  Button,
   Card,
   EmptyState,
   ErrorState,
+  Icon,
   Link,
   PageHeader,
   Select,
@@ -51,6 +54,20 @@ export function ActivityPage() {
   );
 }
 
+function downloadRuns(runs: ActivityRun[]) {
+  downloadCsv(
+    fileName("runs"),
+    ["Reconciliation", "Migration", "Kind", "Result", "Checks failed", "Checks", "Started", "Ended", "Took", "Source rows", "Target rows", "Started by", "Run ID", "Link"],
+    runs.map((r) => [
+      r.title, r.migration_name ?? "", r.kind === "measure" ? "Measure check" : "Row check", statusLabel(r.status),
+      r.status === "FAILED" ? r.checks_failed : "", r.checks_total, stamp(r.started_at), stamp(r.ended_at),
+      r.active ? "" : duration(r.started_at, r.ended_at), r.source_rows, r.target_rows,
+      r.trigger === "schedule" ? "Schedule" : (r.requested_by ?? ""), r.run_id,
+      appLink(r.has_results ? `/runs/${r.run_id}` : `/definitions/${r.definition_id}`),
+    ]),
+  );
+}
+
 function RunList({ runs, onChange }: { runs: ActivityRun[]; onChange: () => void }) {
   const [status, setStatus] = useState("");
   const [migration, setMigration] = useState("");
@@ -81,6 +98,9 @@ function RunList({ runs, onChange }: { runs: ActivityRun[]; onChange: () => void
         <span className="hint toolbar-count" role="status">
           {shown.length === runs.length ? `${num(runs.length)} runs` : `${num(shown.length)} of ${num(runs.length)} runs`}
         </span>
+        <Button disabled={!shown.length} title="The runs shown, after the filters" onClick={() => downloadRuns(shown)}>
+          <Icon name="download" /> Download CSV
+        </Button>
       </div>
       {shown.length === 0 ? (
         <EmptyState title="No runs match">Choose another result or migration.</EmptyState>
