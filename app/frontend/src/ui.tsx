@@ -337,6 +337,7 @@ const ICONS = {
       <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
     </>
   ),
+  download: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />,
   print: (
     <>
       <path d="M7 9V3.5h10V9M7 17H4V9h16v8h-3" />
@@ -413,6 +414,10 @@ const SYSTEMS: Record<string, { icon: IconName; label: string }> = {
   sqlserver: { icon: "database", label: "SQL Server" },
   powerbi: { icon: "chart", label: "Power BI" },
 };
+
+/** A system's name in words: "SQL Server". */
+export const systemLabel = (system: string | null) =>
+  SYSTEMS[system ?? "databricks"]?.label ?? system ?? "";
 
 /** The kind of system a side lives in; its name shows on hover and to screen readers. */
 export function SystemIcon({ system }: { system: string | null }) {

@@ -232,6 +232,7 @@ Each slice runs end to end (config → run → result visible) before the next o
 - **Trend:** one point per hour in the first days, then per day. It needs runs in two different hours before it draws.
 - **Finding a key for a large table takes time:** 8 tables, the largest 30M rows, took 103 s on the dev warehouse. Rows fill in as they are ready.
 - No new npm packages.
+- **CSV downloads (user, 2026-12-22):** "Download CSV" on a migration's Tables tab and Issues tab, and on Runs. Each file holds the rows the page shows after its filters. Made in the browser (`csv.ts`), with no server change. The files open in Excel (UTF-8 mark, CRLF lines), formula-like text is defused, and numbers are written raw. Match percentages are rounded down like the page. Each row links back to its run. The PDF stays the report's "Print or save as PDF".
 - **Colours (user, 2026-12-22):** Light and Dark only (no "Match system"). Indigo accent and indigo-navy menu; states are deep green (passed), lighter green (passed with limits), amber (couldn't compare), coral (failed) and grey (not checked). Chart colours pass the colour-blindness check in both themes; text meets WCAG AA. The run page falls back to the app's own record for "started by" on older runs.
 - **Not done:** the user's walk-through; a second user with less access, in the browser.
 

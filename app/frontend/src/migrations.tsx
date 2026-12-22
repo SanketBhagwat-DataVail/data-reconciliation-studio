@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, type Migration, type MigrationFields, type MigrationItem } from "./api";
 import { groupByArea, headline, hiddenNote, needsAttention, resultLink } from "./overview";
 import { POLL_MS } from "./pages";
-import { BUCKETS, BucketBadge, Legend, ProgressBar, tables } from "./progress";
+import { BUCKETS, BucketBadge, Legend, ProgressBar, bucketLabel, tables } from "./progress";
 import { Report } from "./report";
 import {
   Breakable,
@@ -25,12 +25,14 @@ import {
   Warnings,
   ago,
   num,
+  systemLabel,
   useInterval,
   useLeaveWarning,
   useLoad,
   when,
 } from "./ui";
-import { itemFindings, matchPct } from "./wording";
+import { appLink, downloadCsv, fileName, stamp } from "./csv";
+import { itemFindings, limitWords, matchPct } from "./wording";
 
 const LIST = { label: "Migrations", to: "/migrations" };
 
@@ -265,7 +267,7 @@ export function MigrationPage({ id, tab: wanted }: { id: string; tab: string | n
         ]}
       />
       {tab === "tables" && <TablesTab m={m} onChange={() => refresh()} onRun={(i) => void runs.start([i])} busy={runs.busy} />}
-      {tab === "issues" && <IssuesTab items={attention} unchecked={m.summary.counts.not_checked} />}
+      {tab === "issues" && <IssuesTab m={m} items={attention} unchecked={m.summary.counts.not_checked} />}
       {tab === "report" && <Report m={m} />}
     </>
   );
@@ -369,6 +371,13 @@ function TablesTab(props: { m: Migration; onChange: () => void; onRun: (i: Migra
             </button>
           ))}
         </div>
+        <Button
+          className="push"
+          title={shown.length === m.items.length ? "Every table, with its latest result" : "The tables shown, with their latest result"}
+          onClick={() => downloadTables(m, shown)}
+        >
+          <Icon name="download" /> Download CSV
+        </Button>
       </div>
       {shown.length === 0 ? (
         <EmptyState title="No tables match" action={<Button onClick={() => { setQ(""); setState(""); }}>Clear filters</Button>} />
@@ -533,7 +542,41 @@ function EditRow({ m, i, onDone }: { m: Migration; i: MigrationItem; onDone: (ch
 
 // ---------- issues ----------
 
-function IssuesTab({ items, unchecked }: { items: MigrationItem[]; unchecked: number }) {
+// ---------- CSV ----------
+
+const total = (i: MigrationItem) => (i.rows ? i.rows.common + i.rows.only_source + i.rows.only_target : null);
+// Rounded down, like the page, so a match never looks better than it is.
+const pct = (i: MigrationItem) => (i.rows ? Math.min(100, Math.floor(i.rows.match_pct * 100) / 100) : null);
+
+function downloadTables(m: Migration, items: MigrationItem[]) {
+  downloadCsv(
+    fileName(m.name, "tables"),
+    [
+      "Table", "Business area", "Result", "Source system", "Source table", "Target system", "Target table", "Key",
+      "Source rows", "Target rows", "Rows compared", "Rows changed", "Only in source", "Only in target",
+      "Rows that match (%)", "Limits", "Checked", "Scheduled", "Run ID", "Link",
+    ],
+    items.map((i) => [
+      i.title, i.area, bucketLabel(i), systemLabel(i.source_system), i.source_table, systemLabel(i.target_system), i.target_table,
+      i.join_keys.join(", "), i.last_run?.source_rows, i.last_run?.target_rows, i.rows?.common, i.rows?.changed,
+      i.rows?.only_source, i.rows?.only_target, pct(i), i.limits.map(limitWords).join("; "), stamp(i.last_run?.started_at),
+      i.scheduled, i.last_run?.run_id, appLink(resultLink(i)),
+    ]),
+  );
+}
+
+function downloadIssues(m: Migration, items: MigrationItem[]) {
+  downloadCsv(
+    fileName(m.name, "issues"),
+    ["Table", "Business area", "Result", "What was found", "Rows affected", "Rows in all", "Rows that match (%)", "Source table", "Target table", "Checked", "Run ID", "Link"],
+    items.map((i) => [
+      i.title, i.area, bucketLabel(i), itemFindings(i).join(" "), i.rows?.different, total(i), pct(i),
+      i.source_table, i.target_table, stamp(i.last_run?.started_at), i.last_run?.run_id, appLink(resultLink(i)),
+    ]),
+  );
+}
+
+function IssuesTab({ m, items, unchecked }: { m: Migration; items: MigrationItem[]; unchecked: number }) {
   if (!items.length)
     return (
       <EmptyState title="No open issues">
@@ -541,36 +584,44 @@ function IssuesTab({ items, unchecked }: { items: MigrationItem[]; unchecked: nu
       </EmptyState>
     );
   return (
-    <ol className="issue-cards">
-      {items.map((i) => (
-        <li key={i.item_id} className={`panel issue-card ${i.bucket}`}>
-          <div className="issue-head">
-            <h2>{i.title}</h2>
-            <BucketBadge item={i} />
-            {i.area && <span className="hint">{i.area}</span>}
-            <span className="hint push">Checked {ago(i.last_run?.started_at)}</span>
-          </div>
-          <ul className="findings">
-            {itemFindings(i).map((f) => (
-              <li key={f}>{f}</li>
-            ))}
-          </ul>
-          {i.rows && i.rows.different > 0 && (
-            <p className="hint">
-              {num(i.rows.different)} of {num(i.rows.common + i.rows.only_source + i.rows.only_target)} rows affected;{" "}
-              {matchPct(i.rows.match_pct)} match.
-            </p>
-          )}
-          <div className="actions">
-            <ButtonLink href={`#${resultLink(i)}`}>See the results</ButtonLink>
-            {i.definition_id && (
-              <ButtonLink variant="quiet" href={`#/definitions/${i.definition_id}`}>
-                History and settings
-              </ButtonLink>
+    <>
+      <div className="toolbar spaced">
+        <span className="hint">{items.length === 1 ? "1 open issue" : `${items.length} open issues`}, largest first</span>
+        <Button className="push" onClick={() => downloadIssues(m, items)}>
+          <Icon name="download" /> Download CSV
+        </Button>
+      </div>
+      <ol className="issue-cards">
+        {items.map((i) => (
+          <li key={i.item_id} className={`panel issue-card ${i.bucket}`}>
+            <div className="issue-head">
+              <h2>{i.title}</h2>
+              <BucketBadge item={i} />
+              {i.area && <span className="hint">{i.area}</span>}
+              <span className="hint push">Checked {ago(i.last_run?.started_at)}</span>
+            </div>
+            <ul className="findings">
+              {itemFindings(i).map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+            {i.rows && i.rows.different > 0 && (
+              <p className="hint">
+                {num(i.rows.different)} of {num(i.rows.common + i.rows.only_source + i.rows.only_target)} rows affected;{" "}
+                {matchPct(i.rows.match_pct)} match.
+              </p>
             )}
-          </div>
-        </li>
-      ))}
-    </ol>
+            <div className="actions">
+              <ButtonLink href={`#${resultLink(i)}`}>See the results</ButtonLink>
+              {i.definition_id && (
+                <ButtonLink variant="quiet" href={`#/definitions/${i.definition_id}`}>
+                  History and settings
+                </ButtonLink>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
