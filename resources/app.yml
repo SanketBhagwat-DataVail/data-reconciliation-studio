@@ -6,7 +6,8 @@ resources:
       source_code_path: ../app
       # The app's runtime config (replaces app/app.yaml) so that it follows the target.
       config:
-        command: ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+        # idle_proxy.py sits in front so the App Cost Controller can stop the app after 10 idle minutes.
+        command: ["python", "idle_proxy.py", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "{port}", "--workers", "2"]
         env:
           - name: DATABRICKS_WAREHOUSE_ID
             value_from: sql-warehouse
