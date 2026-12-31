@@ -129,29 +129,63 @@ NOTICE_JS = r"""
   if (window.__idleNotice) return; window.__idleNotice = true;
   let stopAt = null, warn = 30, windowMin = 15, bar = null, closed = false;
   const fmt = s => `${Math.floor(s / 60)}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, "0")}`;
+  // Same look as the App Cost Controller (dark tokens, all text WCAG AA). It lives in a shadow root,
+  // so the app's own CSS can't change it and it can't change the app.
+  const CSS = `
+    :host { all: initial; }
+    .card { box-sizing: border-box; position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 2147483647;
+      display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: max-content; max-width: calc(100vw - 32px);
+      padding: 12px 12px 12px 16px; border-radius: 12px; border: 1px solid #2E3D5C; border-left: 3px solid #F59E0B;
+      background: #111A2E; color: #E6EDF7; box-shadow: 0 12px 32px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.35);
+      font: 14px/1.45 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
+      animation: drop .2s cubic-bezier(.4,0,.2,1); }
+    .card.closed { border-left-color: #F87171; }
+    .mark { width: 28px; height: 28px; flex: none; }
+    .ic { width: 18px; height: 18px; flex: none; fill: none; stroke: #F59E0B; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .closed .ic { stroke: #F87171; }
+    .text { flex: 1 1 260px; min-width: 0; }
+    .text small { display: block; color: #93A3BC; font-size: 12px; }
+    b { font-weight: 650; color: #F59E0B; font-variant-numeric: tabular-nums; }
+    button { font: inherit; font-size: 13px; font-weight: 600; height: 34px; padding: 0 16px; border-radius: 10px; cursor: pointer;
+      border: 1px solid #F59E0B; background: #F59E0B; color: #1D1505; }
+    button:hover { background: #FBBF24; border-color: #FBBF24; }
+    button:focus-visible { outline: 2px solid #10B981; outline-offset: 2px; }
+    @keyframes drop { from { opacity: 0; transform: translate(-50%, -8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+    @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+    @media (max-width: 560px) { .card { top: 8px; } .ic { display: none; } button { flex: 1; height: 44px; } }`;
+  const MARK = `<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">`
+    + `<stop offset="0" stop-color="#10B981"/><stop offset="1" stop-color="#06B6D4"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#g)"/>`
+    + `<g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="5.5"><path d="M19.98 46.02A17 17 0 0 1 26.19 18.02"/><path d="M37.81 18.02A17 17 0 0 1 44.02 46.02"/>`
+    + `<path d="M32 12.5V23.5"/><path d="M32 34L21 38" stroke-width="4.5"/></g><circle cx="32" cy="34" r="4" fill="#fff"/></svg>`;
+  const WARN = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`;
+  let card = null;
   function el() {
-    if (bar) return bar;
+    if (bar) return card;
     bar = document.createElement("div");
-    bar.setAttribute("role", "alert");
-    bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483647;display:flex;gap:12px;align-items:center;"
-      + "justify-content:center;flex-wrap:wrap;padding:10px 16px;font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;"
-      + "background:#fbf0d9;color:#5c3d00;border-bottom:1px solid #8a5a00;box-shadow:0 4px 14px rgba(0,0,0,.15)";
+    bar.id = "app-cost-controller-notice";
+    const root = bar.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${CSS}</style><div class="card" role="alert"></div>`;
+    card = root.querySelector(".card");
     document.body.appendChild(bar);
-    return bar;
+    return card;
   }
   function hide() { if (bar) bar.style.display = "none"; }
   function show(left) {
-    const b = el(); b.style.display = "flex";
+    const b = el(); bar.style.display = "block";
     if (left <= 0) {
       closed = true;
-      b.innerHTML = `<span>This app was closed after ${windowMin} minutes without use, to save cost. Start it again from the App Cost Controller.</span>`;
+      b.classList.add("closed");
+      b.innerHTML = MARK + WARN + `<span class="text">This app was closed after ${windowMin} minutes without use, to save cost.`
+        + `<small>Start it again from the App Cost Controller.</small></span>`;
       return;
     }
-    b.innerHTML = `<span>This app hasn't been used for a while and will close in <b>${fmt(left)}</b> to save cost.</span>`
-      + `<button type="button" style="font:inherit;padding:5px 12px;border-radius:6px;border:1px solid #1f4e8c;background:#1f4e8c;color:#fff;cursor:pointer">Keep running</button>`;
+    const t = b.querySelector("b");
+    if (t) { t.textContent = fmt(left); return; }   // only the countdown changes: keep focus on the button
+    b.innerHTML = MARK + WARN + `<span class="text">This app hasn't been used for a while and will close in <b>${fmt(left)}</b>.`
+      + `<small>Closing unused apps saves cost.</small></span><button type="button">Keep running</button>`;
     b.querySelector("button").onclick = async () => {
       try { await fetch("/__idle/keep", { method: "POST", credentials: "same-origin" }); } catch (e) {}
-      stopAt = null; hide(); poll();
+      stopAt = null; b.innerHTML = ""; hide(); poll();
     };
   }
   function tick() {
