@@ -36,6 +36,7 @@ Optional environment variables
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import signal
 import sys
@@ -102,9 +103,10 @@ def fwd_headers(headers) -> dict:
 
 def _num(v: str | None) -> float | None:
     try:
-        return float(v) if v not in (None, "") else None
+        n = float(v) if v not in (None, "") else None
     except ValueError:
         return None
+    return n if n is not None and math.isfinite(n) else None   # "nan"/"inf" would break the page's JSON
 
 
 async def idle_status(request: web.Request) -> web.Response:

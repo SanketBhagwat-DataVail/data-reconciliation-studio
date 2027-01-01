@@ -6,7 +6,7 @@ resources:
       source_code_path: ../app
       # The app's runtime config (replaces app/app.yaml) so that it follows the target.
       config:
-        # idle_proxy.py sits in front so the App Cost Controller can stop the app after 15 minutes without use.
+        # idle_proxy.py sits in front so the App Cost Controller can stop the app after 30 minutes without use.
         command: ["python", "idle_proxy.py", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "{port}", "--workers", "2"]
         env:
           - name: DATABRICKS_WAREHOUSE_ID
